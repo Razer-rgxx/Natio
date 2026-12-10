@@ -19,6 +19,9 @@ $BPY "$HERE/camfit.py" -- "$S/proj/school_day.blend" "$S" fit       # 카메라 
 $BPY "$HERE/camfit.py" -- "$S/proj/school_day.blend" "$S" cast      # 최적 카메라로 깊이
 $PY "$HERE/depthfix.py" "$S"                                        # 깊이 다듬기
 $PY "$HERE/prep_tex.py" "$S"                                        # 텍스처 (사진, 하늘, 알파)
+$PY "$HERE/entrance.py" "$S"                                        # 현관 층 분리 (진입 컷용)
 $BPY "$HERE/projscene.py" -- "$S" check "$S/proj/check.png"         # 원래 각도 확인
-$BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 wide,bwing,cylinder,entrance,sign,outro
-"$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"
+$BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 wide,bwing,cylinder,sign
+ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 enter   # 현관 안으로
+ORDER="wide bwing cylinder sign enter" FADE_OUT=0.45 FADE_HOLD=0.6 \
+  "$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"

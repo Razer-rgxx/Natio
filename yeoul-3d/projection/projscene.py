@@ -19,7 +19,8 @@ d = np.load(f'{S}/proj/cast_best.npz')
 P = [float(v) for v in d['p']]
 org = np.array(d['origin'], np.float64)
 dirs = d['dirs'].astype(np.float64)
-inv = np.load(f'{S}/proj/invdepth.npy').astype(np.float64)
+ENTR = os.environ.get('ENTR', '0') == '1'          # 현관 층 분리(entrance.py 결과) 사용
+inv = np.load(f'{S}/proj/invdepth_e.npy' if ENTR else f'{S}/proj/invdepth.npy').astype(np.float64)
 R = np.load(f'{S}/proj/mask_mesh.npy')
 H, W = inv.shape
 PW, PH = 1400, 420
@@ -104,8 +105,20 @@ d4 = np.stack([dep[:-1, :-1], dep[:-1, 1:], dep[1:, :-1], dep[1:, 1:]], 0)
 ratio = d4.max(0) / np.maximum(d4.min(0), 1e-6)
 q_all = q.copy()
 q &= ratio < TEAR
+if ENTR:
+    # 현관 앞 물체(캐노피·기둥·난간·나무)는 뒤 벽과 찢고, 그 뒤에 지운 사진을 입힌 벽판을 둔다
+    fr = np.load(f'{S}/proj/front_e.npy')
+    bk = np.load(f'{S}/proj/back_e.npy')
+    f4 = np.stack([fr[:-1, :-1], fr[:-1, 1:], fr[1:, :-1], fr[1:, 1:]], 0)
+    b4 = bk[:-1, :-1] & bk[:-1, 1:] & bk[1:, :-1] & bk[1:, 1:]
+    q &= ~((f4.min(0) != f4.max(0)) & (ratio > 1.015) & b4)
 pm = emit_mat('photo', f'{S}/proj/tex_photo.png', f'{S}/proj/tex_alpha.png')
 grid_mesh('photo_mesh', verts, uvs, q, pm)
+if ENTR:
+    invb = np.load(f'{S}/proj/invdepth_back_e.npy').astype(np.float64)
+    depb = np.where(bk, 1.0 / np.maximum(invb, 1e-9), 0.0)
+    grid_mesh('photo_back_e', org[None, None, :] + dirs * depb[..., None], uvs, b4,
+              emit_mat('back_e', f'{S}/proj/tex_back_e.png', f'{S}/proj/tex_alpha.png'))
 # 뒤쪽 보조 층 (찢어진 틈 뒤를 채움, 찢지 않음)
 if BACK:
     invb = np.load(f'{S}/proj/invdepth_back.npy').astype(np.float64)
@@ -130,6 +143,112 @@ for li, lp in enumerate(me.loops):
 sk = bpy.data.objects.new('sky', me)
 sk.data.materials.append(emit_mat('sky', f'{S}/proj/tex_sky.png'))
 COL.objects.link(sk)
+
+
+
+def turf_plane():
+    """가까운 운동장 바닥: 사진은 바닥 몇 줄이 수십 m를 덮어 다가가면 줄무늬가 된다.
+    사진보다 크게 늘어나 보이는 곳은 사진 잔디 색(열마다 측정)에 잔결만 얹은 바닥으로 덮고,
+    나머지는 투명하게 해 원래 사진 바닥이 보이게 한다."""
+    im_ = bpy.data.images.load(f'{S}/school/main_img.png')
+    px_ = np.empty(im_.size[0] * im_.size[1] * 4, np.float32)
+    im_.pixels.foreach_get(px_)                          # sRGB 값 그대로, 아래 줄부터
+    ph_ = px_.reshape(im_.size[1], im_.size[0], 4)[::-1, :, :3].astype(np.float64)
+    bpy.data.images.remove(im_)
+    ov_ = np.load(f'{S}/proj/mask_overlay.npy')
+    rows = slice(408, 420)
+    colc = np.zeros((PW, 3))
+    good = np.zeros(PW, bool)
+    for x in range(PW):
+        m_ = ~ov_[rows, x]
+        if m_.sum() >= 4:
+            colc[x] = np.median(ph_[rows, x][m_], 0)
+            good[x] = True
+    for c in range(3):
+        colc[:, c] = np.interp(np.arange(PW), np.nonzero(good)[0], colc[good, c])
+    k_ = np.exp(-0.5 * (np.arange(-90, 91) / 30.0) ** 2)
+    k_ /= k_.sum()
+    colc = np.stack([np.convolve(np.pad(colc[:, c], 90, mode='edge'), k_, 'valid') for c in range(3)], 1)
+    lin = np.where(colc <= 0.04045, colc / 12.92, ((colc + 0.055) / 1.055) ** 2.4)
+    f_px = (PW / 2) / math.tan(P[6] / 2)
+    xs = np.arange(-8.0, 70.01, 1.0)
+    ys = np.arange(-62.0, 1.101, 1.0)
+    gx, gy = np.meshgrid(xs, ys)
+    ang = P[3] - np.arctan2(gy - P[1], gx - P[0])
+    col = np.clip(PW / 2 + f_px * np.tan(np.clip(ang, -1.4, 1.4)), 0, PW - 1)
+    vc = lin[np.round(col).astype(int)]
+    ny, nx = gx.shape
+    verts = np.stack([gx, gy, np.full_like(gx, 0.004)], -1).reshape(-1, 3)
+    a_ = (np.arange(ny - 1)[:, None] * nx + np.arange(nx - 1)[None, :]).ravel()
+    quads = np.stack([a_, a_ + 1, a_ + nx + 1, a_ + nx], 1)
+    me_ = bpy.data.meshes.new('turf')
+    me_.from_pydata(verts.tolist(), [], quads.tolist())
+    ca = me_.color_attributes.new('col', 'FLOAT_COLOR', 'POINT')
+    ca.data.foreach_set('color', np.concatenate([vc.reshape(-1, 3), np.ones((vc.size // 3, 1))], 1).astype(np.float32).ravel())
+    m = bpy.data.materials.new('turf')
+    if m.node_tree is None:
+        m.use_nodes = True
+    nt = m.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    N = nt.nodes.new
+    L = nt.links.new
+    out = N('ShaderNodeOutputMaterial')
+    attr = N('ShaderNodeVertexColor')
+    attr.layer_name = 'col'
+    tc = N('ShaderNodeTexCoord')
+    mul = attr.outputs['Color']
+    for scale, amp, det in ((0.4, 0.07, 3.0), (6.0, 0.06, 2.0), (38.0, 0.10, 1.0)):
+        nz = N('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = scale
+        nz.inputs['Detail'].default_value = det
+        L(tc.outputs['Object'], nz.inputs['Vector'])
+        mr = N('ShaderNodeMapRange')
+        mr.inputs['To Min'].default_value = 1 - amp
+        mr.inputs['To Max'].default_value = 1 + amp
+        mr.inputs['From Min'].default_value = 0.3
+        mr.inputs['From Max'].default_value = 0.7
+        L(nz.outputs['Fac'], mr.inputs['Value'])
+        mm = N('ShaderNodeMix')
+        mm.data_type = 'RGBA'
+        mm.blend_type = 'MULTIPLY'
+        mm.inputs['Factor'].default_value = 1.0
+        L(mul, mm.inputs['A'])
+        L(mr.outputs['Result'], mm.inputs['B'])
+        mul = mm.outputs['Result']
+    em = N('ShaderNodeEmission')
+    L(mul, em.inputs['Color'])
+    # 사진 카메라에서의 거리 / 지금 카메라에서의 거리 = 사진 바닥이 늘어나는 정도.
+    # 1.12배까지는 사진 그대로, 1.4배를 넘으면 잔디 바닥으로
+    cd = N('ShaderNodeCameraData')
+    dR = N('ShaderNodeVectorMath')
+    dR.operation = 'DISTANCE'
+    dR.inputs[1].default_value = (P[0], P[1], 0.004)
+    L(tc.outputs['Object'], dR.inputs[0])
+    rat = N('ShaderNodeMath')
+    rat.operation = 'DIVIDE'
+    L(dR.outputs['Value'], rat.inputs[0])
+    L(cd.outputs['View Distance'], rat.inputs[1])
+    fade = N('ShaderNodeMapRange')
+    fade.interpolation_type = 'SMOOTHERSTEP'
+    fade.inputs['From Min'].default_value = float(os.environ.get('TURF_R0', '1.12'))
+    fade.inputs['From Max'].default_value = float(os.environ.get('TURF_R1', '1.4'))
+    fade.inputs['To Min'].default_value = 0.0
+    fade.inputs['To Max'].default_value = 1.0
+    L(rat.outputs['Value'], fade.inputs['Value'])
+    tp = N('ShaderNodeBsdfTransparent')
+    mx = N('ShaderNodeMixShader')
+    L(fade.outputs['Result'], mx.inputs[0])
+    L(tp.outputs[0], mx.inputs[1])
+    L(em.outputs[0], mx.inputs[2])
+    L(mx.outputs[0], out.inputs['Surface'])
+    ob_ = bpy.data.objects.new('turf', me_)
+    ob_.data.materials.append(m)
+    COL.objects.link(ob_)
+
+
+if os.environ.get('TURF', '1' if ENTR else '0') == '1':
+    turf_plane()
 
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'
@@ -209,10 +328,46 @@ SHOTS = {
     'sign':     [(0.0, (0.0, 0.0, 6.0, 28.5, 12.5, 12.0)), (1.0, (0.8, 0.0, 9.0, 29.2, 12.7, 11.0))],
     'outro':    [(0.0, (0.0, 0.0, 8.0, 4.5, 8.6, 38.0)), (1.0, (0.0, 0.0, -1.0, 4.5, 8.4, 45.0))],
 }
-DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0}
+DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6}
+
+
+# ---- 경로 컷: 월드 좌표로 움직이는 카메라 (현관으로 들어가기)
+from scipy.interpolate import PchipInterpolator as _Pchip
+_DOOR_PX = (908, 368)                         # 현관 왼쪽 칸 유리문 (사진 좌표)
+_dv = dirs[_DOOR_PX[1], _DOOR_PX[0]]
+DOOR = org + _dv * ((9.7 - org[1]) / _dv[1])
+_ray = DOOR - org
+# 접근(0~6 s, 사진 해상도가 버티는 절반 거리까지 낮게) → 가속해 현관문 안으로(6~7 s) → 어둠
+PATHS = {'enter': 7.6}
+_T = PATHS['enter']
+_ta, _td = 6.0 / _T, 7.0 / _T
+# s: 사진 카메라(0) → 현관문(1) 사이 비율. 울타리 s≈0.87, 기둥 줄 s≈0.94
+ENTER_S = _Pchip([0, .10, .45, _ta, _ta + .07, _td, 1.0], [0, .035, .30, .58, .80, .985, .99])
+_vc_s = _Pchip([0, .5, _ta, 1.0], [8.2, 6.0, 5.0, 4.0])
+_yaw_s = _Pchip([0, .5, 1.0], [5.0, 12.0, 12.0])
+_hf = _Pchip([0, .5, _ta, _td, 1.0], [42.0, 46.0, 52.0, 72.0, 75.0])
+
+
+def path_cam_params(name, t):
+    s_ = float(ENTER_S(t))
+    pos = org + _ray * s_
+    pos[2] = org[2] + _ray[2] * s_ ** 2.5          # 접근하는 동안은 낮게, 마지막에 문 높이로
+    to = DOOR - pos
+    yaw_D = math.degrees(P[3] - math.atan2(to[1], to[0]))
+    el_D = math.degrees(math.atan2(to[2], math.hypot(to[0], to[1])))
+    w = min(max((t - 0.55) / 0.35, 0.0), 1.0)
+    w = w * w * (3 - 2 * w)
+    yaw_d = (1 - w) * float(_yaw_s(t)) + w * yaw_D
+    vc_d = (1 - w) * float(_vc_s(t)) + w * (el_D + 0.5)
+    hf = float(_hf(t))
+    lens_ = 18 / math.tan(math.radians(hf) / 2)
+    shift_ = math.tan(math.radians(vc_d) - P[4]) * lens_ / 36.0
+    return [pos[0], pos[1], pos[2], P[3] - math.radians(yaw_d), P[4], 0.0, math.radians(hf), shift_, 1.0]
 
 
 def shot_cam_params(name, t):
+    if name in PATHS:
+        return path_cam_params(name, t)
     ks = SHOTS[name]
     e = t * t * (3 - 2 * t) * 0.35 + t * 0.65
     a = [ks[0][1][i] + (ks[1][1][i] - ks[0][1][i]) * e for i in range(6)]
@@ -249,6 +404,10 @@ if mode == 'anim':
     co = make_cam(shot_cam_params(names[0], 0), (Wd, Hd))
     cam = co.data
     sc.render.fps = fps
+    mb = float(os.environ.get('MB', '0'))     # 모션 블러 셔터 (0 = 끔)
+    if mb > 0:
+        sc.render.use_motion_blur = True
+        sc.render.motion_blur_shutter = mb
     for name in names:
         co.animation_data_clear()
         cam.animation_data_clear()
@@ -260,8 +419,17 @@ if mode == 'anim':
             for ob_, path in ((co, 'location'), (co, 'rotation_euler'), (cam, 'lens'), (cam, 'shift_y')):
                 ob_.keyframe_insert(path, frame=fi + 1)
         sc.frame_start, sc.frame_end = 1, nfr
+        if os.environ.get('FRAMES'):                 # 일부 프레임만: FRAMES=a-b
+            sc.frame_start, sc.frame_end = (int(v) for v in os.environ['FRAMES'].split('-'))
         sc.render.filepath = os.path.join(outd, f'{name}_')
         bpy.ops.render.render(animation=True)
         print('shot done', name, nfr, flush=True)
 if len(argv) > 6 and argv[6].endswith('.blend'):
     bpy.ops.wm.save_as_mainfile(filepath=argv[6])
+if mode == 'stills':
+    # 한 번 장면을 올려 여러 시점 확인: stills NAME OUTDIR W H t1,t2,...
+    name, outd, Wd, Hd = argv[2], argv[3], int(argv[4]), int(argv[5])
+    os.makedirs(outd, exist_ok=True)
+    for tv in argv[6].split(','):
+        make_cam(shot_cam_params(name, float(tv)), (Wd, Hd))
+        render(os.path.join(outd, f'{name}_t{float(tv):.2f}.png'))
