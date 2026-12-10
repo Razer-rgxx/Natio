@@ -32,6 +32,15 @@ ap.add_argument('--cam', default='', help='x,y,z,tx,ty,tz,hfov_deg,shift_y (덮�
 ap.add_argument('--blend', default='', help='.blend 파일로도 저장')
 ap.add_argument('--font', default=os.path.join(HERE, 'fonts', 'NanumGothicEB.ttf'))
 ap.add_argument('--norender', action='store_true')
+ap.add_argument('--look', default='day', help='day (낮, 사진 비교용) | cine (노을 시네마틱)')
+ap.add_argument('--shot', default='', help='cine 컷 이름 (SHOTS 참고). 주면 --seq 폴더에 프레임을 렌더')
+ap.add_argument('--seq', default='', help='프레임 저장 폴더')
+ap.add_argument('--fps', type=int, default=24)
+ap.add_argument('--fstart', type=int, default=0)
+ap.add_argument('--fend', type=int, default=-1)
+ap.add_argument('--fstep', type=int, default=1)
+ap.add_argument('--t', type=float, default=-1, help='컷 안의 한 순간(0~1)만 스틸로 렌더')
+ap.add_argument('--export', default='', help='.fbx / .glb 로 내보내기 (언리얼용)')
 args = ap.parse_args([a for a in sys.argv[1:] if a != '--'])
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -40,6 +49,15 @@ sc = bpy.context.scene
 COL = sc.collection
 plan = json.load(open(os.path.join(HERE, 'data', 'plan.json')))
 rng = random.Random(7)
+crng = random.Random(11)   # 시네마틱 전용 (기존 배치 난수를 건드리지 않게 따로)
+CINE = args.look == 'cine'
+# 시네마틱 조명 값 (하늘 밝기, 해 세기, 안개 밀도, 노출, 안개 범위, 창문 불빛 세기/켜진 비율)
+SKY_STR, SUN_E, HAZE, EXPO, HAZE_SIZE, LIT_P, LIT_F = 0.2, 6.5, 0.003, 0.25, 260.0, 1.1, 0.42
+SUN_AZ, SUN_EL = 245.0, 2.6        # 나침반 방위(북=0, 동=90), 고도. 12월 해 질 녘 (서남서)
+for _kv in os.environ.get('YEOUL_TUNE', '').split(','):   # 실험용: YEOUL_TUNE="HAZE=0.006,SUN_E=4"
+    if '=' in _kv:
+        _k, _v = _kv.split('=')
+        globals()[_k.strip()] = float(_v)
 
 FH = 3.4          # 층고 (서쪽 동)
 FHN = 4.05        # 층고 (북쪽 본관: 사진에서 더 높아 보임)
@@ -243,6 +261,302 @@ M['pole'] = pmat('pole', '#9aa0a4', rough=0.4, metal=0.6)
 M['apt'] = stripe_mat('apartment', '#e9e7e2', '#b9bcbc', period=2.8, duty=0.7, axis='z', rough=0.8)
 M['clockface'] = pmat('clock_face', '#f7f7f4', rough=0.3)
 M['black'] = pmat('black', '#151515')
+M['line'] = pmat('pitch_line', '#ecebe6', rough=0.85)
+M['lamphead'] = pmat('lamp_head', '#e9ebe8', rough=0.4, emit='#ffd39a', es=30.0 if CINE else 0.0)
+
+
+# ---------------------------------------------------------------- 시네마틱 재질 (--look cine)
+def _socket_of(nt, b, name):
+    """Principled 입력에 연결된 소켓을 돌려준다. 연결이 없으면 값 노드를 만든다."""
+    inp = b.inputs[name]
+    if inp.is_linked:
+        return inp.links[0].from_socket
+    rgb = nt.nodes.new('ShaderNodeRGB')
+    rgb.outputs[0].default_value = inp.default_value
+    return rgb.outputs[0]
+
+
+def add_grime(mat, strength=0.22, foot=0.18):
+    """세로로 흘러내린 얼룩 + 바닥 쪽 때. 깨끗한 CG 느낌을 없앤다."""
+    nt = mat.node_tree
+    N, L = nt.nodes, nt.links
+    b = next(n for n in N if n.type == 'BSDF_PRINCIPLED')
+    src = _socket_of(nt, b, 'Base Color')
+    g = N.new('ShaderNodeNewGeometry')
+    sc_ = N.new('ShaderNodeVectorMath')
+    sc_.operation = 'MULTIPLY'
+    sc_.inputs[1].default_value = (1.4, 1.4, 0.09)
+    L.new(g.outputs['Position'], sc_.inputs[0])
+    nz = N.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 1.0
+    nz.inputs['Detail'].default_value = 5
+    L.new(sc_.outputs[0], nz.inputs['Vector'])
+    ramp = N.new('ShaderNodeValToRGB')
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.38, (1 - strength, 1 - strength * 1.05, 1 - strength * 1.15, 1)
+    e[1].position, e[1].color = 0.68, (1, 1, 1, 1)
+    L.new(nz.outputs['Fac'], ramp.inputs['Fac'])
+    m1 = N.new('ShaderNodeMix')
+    m1.data_type, m1.blend_type = 'RGBA', 'MULTIPLY'
+    m1.inputs[0].default_value = 1.0
+    L.new(src, m1.inputs[6])
+    L.new(ramp.outputs['Color'], m1.inputs[7])
+    # 바닥 60cm 정도는 흙탕물 때
+    sep = N.new('ShaderNodeSeparateXYZ')
+    L.new(g.outputs['Position'], sep.inputs[0])
+    mr = N.new('ShaderNodeMapRange')
+    mr.inputs['From Min'].default_value = 0.0
+    mr.inputs['From Max'].default_value = 0.9
+    mr.inputs['To Min'].default_value = foot
+    mr.inputs['To Max'].default_value = 0.0
+    L.new(sep.outputs[2], mr.inputs['Value'])
+    m2 = N.new('ShaderNodeMix')
+    m2.data_type, m2.blend_type = 'RGBA', 'MULTIPLY'
+    L.new(mr.outputs['Result'], m2.inputs[0])
+    L.new(m1.outputs[2], m2.inputs[6])
+    m2.inputs[7].default_value = lin('#6b5f52')
+    L.new(m2.outputs[2], b.inputs['Base Color'])
+
+
+def add_brick_relief(mat, strength=0.35):
+    nt = mat.node_tree
+    br = next((n for n in nt.nodes if n.type == 'TEX_BRICK'), None)
+    if br is None:
+        return
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    inv = nt.nodes.new('ShaderNodeMath')
+    inv.operation = 'SUBTRACT'
+    inv.inputs[0].default_value = 1.0
+    nt.links.new(br.outputs['Fac'], inv.inputs[1])
+    bp = nt.nodes.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = strength
+    bp.inputs['Distance'].default_value = 0.01
+    nt.links.new(inv.outputs[0], bp.inputs['Height'])
+    nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+
+
+def lit_glass_mat(lit_frac=0.55, power=5.0):
+    """방(층×칸) 단위로 무작위로 불이 켜진 유리창."""
+    m, nt, b = new_mat('glass_lit')
+    N, L = nt.nodes, nt.links
+    g = N.new('ShaderNodeNewGeometry')
+    off = N.new('ShaderNodeVectorMath')
+    off.operation = 'ADD'
+    off.inputs[1].default_value = (0.3, 0.3, 0.9)
+    L.new(g.outputs['Position'], off.inputs[0])
+    snap = N.new('ShaderNodeVectorMath')
+    snap.operation = 'SNAP'
+    snap.inputs[1].default_value = (7.5, 7.5, FH)
+    L.new(off.outputs[0], snap.inputs[0])
+    wn_ = N.new('ShaderNodeTexWhiteNoise')
+    wn_.noise_dimensions = '3D'
+    L.new(snap.outputs[0], wn_.inputs['Vector'])
+    sep = N.new('ShaderNodeSeparateColor')
+    L.new(wn_.outputs['Color'], sep.inputs[0])
+    on = N.new('ShaderNodeMath')
+    on.operation = 'LESS_THAN'
+    on.inputs[1].default_value = lit_frac
+    L.new(sep.outputs[0], on.inputs[0])
+    lvl = N.new('ShaderNodeMapRange')          # 방마다 밝기 조금씩 다르게
+    lvl.inputs['To Min'].default_value = 0.55
+    lvl.inputs['To Max'].default_value = 1.0
+    L.new(sep.outputs[2], lvl.inputs['Value'])
+    mul = N.new('ShaderNodeMath')
+    mul.operation = 'MULTIPLY'
+    L.new(on.outputs[0], mul.inputs[0])
+    L.new(lvl.outputs['Result'], mul.inputs[1])
+    sepz = N.new('ShaderNodeSeparateXYZ')
+    L.new(g.outputs['Position'], sepz.inputs[0])
+    fz = N.new('ShaderNodeMath')
+    fz.operation = 'WRAP'
+    fz.inputs[1].default_value = 0.0
+    fz.inputs[2].default_value = FH
+    L.new(sepz.outputs[2], fz.inputs[0])
+    grad = N.new('ShaderNodeMapRange')
+    grad.inputs['From Min'].default_value = 0.8
+    grad.inputs['From Max'].default_value = 3.0
+    grad.inputs['To Min'].default_value = 0.35
+    grad.inputs['To Max'].default_value = 1.4
+    L.new(fz.outputs[0], grad.inputs['Value'])
+    mulg = N.new('ShaderNodeMath')
+    mulg.operation = 'MULTIPLY'
+    L.new(mul.outputs[0], mulg.inputs[0])
+    L.new(grad.outputs['Result'], mulg.inputs[1])
+    mul2 = N.new('ShaderNodeMath')
+    mul2.operation = 'MULTIPLY'
+    mul2.inputs[1].default_value = power
+    L.new(mulg.outputs[0], mul2.inputs[0])
+    L.new(mul2.outputs[0], b.inputs['Emission Strength'])
+    cr = N.new('ShaderNodeValToRGB')           # 형광등(흰색) ~ 전구(주황) 섞어서
+    e = cr.color_ramp.elements
+    e[0].position, e[0].color = 0.25, lin('#ffcf8f')
+    e[1].position, e[1].color = 0.75, lin('#fff6e8')
+    L.new(sep.outputs[1], cr.inputs['Fac'])
+    L.new(cr.outputs['Color'], b.inputs['Emission Color'])
+    b.inputs['Base Color'].default_value = lin('#0b1115')
+    b.inputs['Roughness'].default_value = 0.03
+    b.inputs['Specular IOR Level'].default_value = 1.0
+    return m
+
+
+def leaf_card_mat(name, c1, c2, trans=0.35):
+    """잎 카드: UV 위에 잎 무더기 모양 알파 + 역광 투과."""
+    m, nt, b = new_mat(name)
+    N, L = nt.nodes, nt.links
+    out = next(n for n in N if n.type == 'OUTPUT_MATERIAL')
+    tc = N.new('ShaderNodeTexCoord')
+    vo = N.new('ShaderNodeTexVoronoi')
+    vo.inputs['Scale'].default_value = 3.2
+    vo.inputs['Randomness'].default_value = 0.9
+    L.new(tc.outputs['UV'], vo.inputs['Vector'])
+    sub = N.new('ShaderNodeVectorMath')
+    sub.operation = 'SUBTRACT'
+    sub.inputs[1].default_value = (0.5, 0.5, 0.0)
+    L.new(tc.outputs['UV'], sub.inputs[0])
+    ln = N.new('ShaderNodeVectorMath')
+    ln.operation = 'LENGTH'
+    L.new(sub.outputs[0], ln.inputs[0])
+    a1 = N.new('ShaderNodeMath')
+    a1.operation = 'LESS_THAN'
+    a1.inputs[1].default_value = 0.36
+    L.new(vo.outputs['Distance'], a1.inputs[0])
+    a2 = N.new('ShaderNodeMath')
+    a2.operation = 'LESS_THAN'
+    a2.inputs[1].default_value = 0.5
+    L.new(ln.outputs['Value'], a2.inputs[0])
+    am = N.new('ShaderNodeMath')
+    am.operation = 'MULTIPLY'
+    L.new(a1.outputs[0], am.inputs[0])
+    L.new(a2.outputs[0], am.inputs[1])
+    # 색: 위치 노이즈 + 잎 무더기마다 밝기 차이
+    g = N.new('ShaderNodeNewGeometry')
+    nz = N.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 0.6
+    L.new(g.outputs['Position'], nz.inputs['Vector'])
+    sepc = N.new('ShaderNodeSeparateColor')
+    L.new(vo.outputs['Color'], sepc.inputs[0])
+    mx = N.new('ShaderNodeMath')
+    mx.operation = 'MULTIPLY_ADD'
+    mx.inputs[1].default_value = 0.35
+    L.new(sepc.outputs[0], mx.inputs[0])
+    L.new(nz.outputs['Fac'], mx.inputs[2])
+    ramp = N.new('ShaderNodeValToRGB')
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.35, lin(c1)
+    e[1].position, e[1].color = 0.85, lin(c2)
+    L.new(mx.outputs[0], ramp.inputs['Fac'])
+    L.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.6
+    b.inputs['Specular IOR Level'].default_value = 0.4
+    tr = N.new('ShaderNodeBsdfTranslucent')
+    L.new(ramp.outputs['Color'], tr.inputs['Color'])
+    ms = N.new('ShaderNodeMixShader')
+    ms.inputs[0].default_value = trans
+    L.new(b.outputs[0], ms.inputs[1])
+    L.new(tr.outputs[0], ms.inputs[2])
+    tp = N.new('ShaderNodeBsdfTransparent')
+    mf = N.new('ShaderNodeMixShader')
+    L.new(am.outputs[0], mf.inputs[0])
+    L.new(tp.outputs[0], mf.inputs[1])
+    L.new(ms.outputs[0], mf.inputs[2])
+    L.new(mf.outputs[0], out.inputs['Surface'])
+    return m
+
+
+def turf_mat():
+    """인조잔디: 잔디 깎은 줄무늬 + 결."""
+    m, nt, b = new_mat('turf_cine')
+    N, L = nt.nodes, nt.links
+    g = N.new('ShaderNodeNewGeometry')
+    sep = N.new('ShaderNodeSeparateXYZ')
+    L.new(g.outputs['Position'], sep.inputs[0])
+    pp = N.new('ShaderNodeMath')
+    pp.operation = 'PINGPONG'
+    pp.inputs[1].default_value = 3.5
+    L.new(sep.outputs[0], pp.inputs[0])
+    gt = N.new('ShaderNodeMath')
+    gt.operation = 'GREATER_THAN'
+    gt.inputs[1].default_value = 1.75
+    L.new(pp.outputs[0], gt.inputs[0])
+    nz = N.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 0.12
+    nz.inputs['Detail'].default_value = 6
+    L.new(g.outputs['Position'], nz.inputs['Vector'])
+    ad = N.new('ShaderNodeMath')
+    ad.operation = 'MULTIPLY_ADD'
+    ad.inputs[1].default_value = 0.22
+    L.new(gt.outputs[0], ad.inputs[0])
+    L.new(nz.outputs['Fac'], ad.inputs[2])
+    ramp = N.new('ShaderNodeValToRGB')
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.35, lin('#2f6527')
+    e[1].position, e[1].color = 0.85, lin('#4f8a3a')
+    L.new(ad.outputs[0], ramp.inputs['Fac'])
+    L.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    fz = N.new('ShaderNodeTexNoise')
+    fz.inputs['Scale'].default_value = 90.0
+    L.new(g.outputs['Position'], fz.inputs['Vector'])
+    bp = N.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = 0.5
+    L.new(fz.outputs['Fac'], bp.inputs['Height'])
+    L.new(bp.outputs['Normal'], b.inputs['Normal'])
+    b.inputs['Roughness'].default_value = 0.85
+    b.inputs['Specular IOR Level'].default_value = 0.35
+    return m
+
+
+if CINE:
+    for k in ('brick', 'brick2', 'orange', 'white', 'white2', 'yellow', 'gray', 'beige', 'peach', 'roof', 'apt',
+              'yellowtrim', 'red', 'navy', 'blue', 'sill', 'frame', 'granite', 'ground'):
+        add_grime(M[k], strength=0.3 if k in ('white', 'white2', 'beige', 'roof', 'apt', 'ground') else 0.2)
+    for k in ('ground', 'asphalt'):
+        _nt = M[k].node_tree
+        _b = next(n for n in _nt.nodes if n.type == 'BSDF_PRINCIPLED')
+        _g = _nt.nodes.new('ShaderNodeNewGeometry')
+        _z = _nt.nodes.new('ShaderNodeTexNoise')
+        _z.inputs['Scale'].default_value = 0.18
+        _z.inputs['Detail'].default_value = 3
+        _nt.links.new(_g.outputs['Position'], _z.inputs['Vector'])
+        _r = _nt.nodes.new('ShaderNodeMapRange')
+        _r.inputs['From Min'].default_value = 0.42
+        _r.inputs['From Max'].default_value = 0.58
+        _r.inputs['To Min'].default_value = 0.08
+        _r.inputs['To Max'].default_value = 0.85
+        _nt.links.new(_z.outputs['Fac'], _r.inputs['Value'])
+        _nt.links.new(_r.outputs['Result'], _b.inputs['Roughness'])
+    for k in ('brick', 'brick2', 'orange'):
+        add_brick_relief(M[k], 0.45 if k != 'orange' else 0.25)
+    M['glass'] = lit_glass_mat(LIT_F, LIT_P)
+    M['turf'] = turf_mat()
+    M['leaf1'] = leaf_card_mat('leaf_card_round', '#1f3f17', '#5c8a32')
+    M['leaf2'] = leaf_card_mat('leaf_card_pine', '#15301a', '#2f5a2a', trans=0.25)
+    M['leaf3'] = leaf_card_mat('leaf_card_red', '#6a2c1e', '#b8603a')
+    M['leafcore'] = pmat('leaf_core', '#16280f', rough=0.95, spec=0.2)
+    # 나무껍질: 세로로 긴 노이즈 + 요철
+    m, nt, b = new_mat('bark')
+    N_, L_ = nt.nodes, nt.links
+    g = N_.new('ShaderNodeNewGeometry')
+    sc_ = N_.new('ShaderNodeVectorMath')
+    sc_.operation = 'MULTIPLY'
+    sc_.inputs[1].default_value = (9.0, 9.0, 1.2)
+    L_.new(g.outputs['Position'], sc_.inputs[0])
+    nz = N_.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 1.0
+    nz.inputs['Detail'].default_value = 8
+    nz.inputs['Roughness'].default_value = 0.65
+    L_.new(sc_.outputs[0], nz.inputs['Vector'])
+    ramp = N_.new('ShaderNodeValToRGB')
+    e = ramp.color_ramp.elements
+    e[0].position, e[0].color = 0.3, lin('#241a12')
+    e[1].position, e[1].color = 0.7, lin('#6b5a48')
+    L_.new(nz.outputs['Fac'], ramp.inputs['Fac'])
+    L_.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    bp = N_.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = 0.9
+    L_.new(nz.outputs['Fac'], bp.inputs['Height'])
+    L_.new(bp.outputs['Normal'], b.inputs['Normal'])
+    b.inputs['Roughness'].default_value = 0.9
+    M['trunk'] = m
 
 
 # ---------------------------------------------------------------- 메쉬 빌더
@@ -306,7 +620,7 @@ class Builder:
             me = bpy.data.meshes.new(f'{prefix}_{name}')
             bm.to_mesh(me)
             bm.free()
-            smooth = name.startswith('leaf') or name == 'hedge'
+            smooth = name.startswith('leaf') or name in ('hedge', 'bark')
             for p in me.polygons:
                 p.use_smooth = smooth
             ob = bpy.data.objects.new(me.name, me)
@@ -727,7 +1041,8 @@ def fence(p0, p1, h=1.25):
     w.box(M['fencemesh'], 0, w.L, -0.01, 0.01, 0.07, h - 0.02)
 
 
-fence((px0 - 0.3, py1 + 0.4), (px1, py1 + 0.4))
+fence((px0 - 0.3, py1 + 0.4), (8.0, py1 + 0.4))       # 현관 길 앞은 출입구로 비움
+fence((17.0, py1 + 0.4), (px1, py1 + 0.4))
 fence((px0 - 0.3, py0), (px0 - 0.3, py1 + 0.4))
 # 생울타리
 for x0 in frange(-4.5, 42, 6.5):
@@ -745,12 +1060,65 @@ B.abox(M['net'], GX - 1.6, GY - 3.66, 0, GX - 1.58, GY + 3.66, 1.6)
 B.abox(M['net'], GX - 1.6, GY - 3.66, 1.6, GX, GY + 3.66, 1.62)
 
 
+# 운동장 라인 (흰 선)
+def pline(x0, y0, x1, y1, w=0.1):
+    d = Vector((x1 - x0, y1 - y0, 0))
+    B.box(M['line'], Vector(((x0 + x1) / 2, (y0 + y1) / 2, 0.036)), d.normalized(),
+          Vector((-d.y, d.x, 0)).normalized(), d.length, w, 0.012)
+
+
+_lx0, _lx1, _ly0, _ly1 = px0 + 1.6, px1 - 1.6, py0 + 1.6, py1 - 1.6
+_cx, _cy = (_lx0 + _lx1) / 2, (_ly0 + _ly1) / 2
+for a_, b_ in (((_lx0, _ly0), (_lx1, _ly0)), ((_lx0, _ly1), (_lx1, _ly1)), ((_lx0, _ly0), (_lx0, _ly1)),
+               ((_lx1, _ly0), (_lx1, _ly1)), ((_cx, _ly0), (_cx, _ly1))):
+    pline(*a_, *b_)
+for i in range(48):
+    a0, a1 = 2 * math.pi * i / 48, 2 * math.pi * (i + 1) / 48
+    pline(_cx + 6 * math.cos(a0), _cy + 6 * math.sin(a0), _cx + 6 * math.cos(a1), _cy + 6 * math.sin(a1))
+for xe, sg in ((_lx0, 1), (_lx1, -1)):                 # 페널티 박스
+    pline(xe, _cy - 11, xe + sg * 9, _cy - 11)
+    pline(xe, _cy + 11, xe + sg * 9, _cy + 11)
+    pline(xe + sg * 9, _cy - 11, xe + sg * 9, _cy + 11)
+
+# 축구공 (시네마틱 컷에서 앞쪽 소품)
+BALL = (51.42, -39.41, 0.11)   # 'ball' 컷 카메라 바로 앞
+if CINE:
+    m, nt, b = new_mat('soccer_ball')
+    N_, L_ = nt.nodes, nt.links
+    g = N_.new('ShaderNodeNewGeometry')
+    sub = N_.new('ShaderNodeVectorMath')
+    sub.operation = 'SUBTRACT'
+    sub.inputs[1].default_value = BALL
+    L_.new(g.outputs['Position'], sub.inputs[0])
+    nrm = N_.new('ShaderNodeVectorMath')
+    nrm.operation = 'NORMALIZE'
+    L_.new(sub.outputs[0], nrm.inputs[0])
+    vo = N_.new('ShaderNodeTexVoronoi')
+    vo.inputs['Scale'].default_value = 2.6
+    vo.inputs['Randomness'].default_value = 0.25
+    L_.new(nrm.outputs[0], vo.inputs['Vector'])
+    sp = N_.new('ShaderNodeSeparateColor')
+    L_.new(vo.outputs['Color'], sp.inputs[0])
+    ramp = N_.new('ShaderNodeValToRGB')
+    ramp.color_ramp.interpolation = 'CONSTANT'
+    e = ramp.color_ramp.elements
+    e[0].color = lin('#161616')
+    e[1].position, e[1].color = 0.28, lin('#f1f0ea')
+    L_.new(sp.outputs[0], ramp.inputs['Fac'])
+    L_.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.45
+    M['ball'] = m
+    bmesh.ops.create_icosphere(B.bm(m), subdivisions=4, radius=0.11, matrix=Matrix.Translation(BALL))
+
 # 가로등 (태양광 패널)
+LAMP_PTS = []
 def lamp(x, y, h=5.6, solar=True):
     B.cyl(M['pole'], x, y, 0.08, 0, h, seg=12)
     B.abox(M['pole'], x - 0.05, y - 0.6, h - 0.3, x + 0.05, y + 0.6, h - 0.22)
     for s in (-1, 1):
-        B.abox(M['frame'], x - 0.18, y + s * 0.6 - 0.15, h - 0.5, x + 0.18, y + s * 0.6 + 0.15, h - 0.3)
+        B.abox(M['lamphead'], x - 0.18, y + s * 0.6 - 0.15, h - 0.5, x + 0.18, y + s * 0.6 + 0.15, h - 0.3)
+        if CINE:
+            LAMP_PTS.append((x, y + s * 0.6, h - 0.62))
     if solar:
         c = Vector((x, y, h + 0.5))
         upv = Vector((0, -0.5, 0.866))
@@ -765,6 +1133,37 @@ for x in (-2.6, -1.6):
 
 
 # ---------------------------------------------------------------- 나무
+def leaf_cards(mat, c, rx, ry, rz, size=0.75, dens=7.0):
+    """타원체 표면 근처에 잎 카드(UV 사각형)를 흩뿌린다."""
+    bm = B.bm(mat)
+    uv = bm.loops.layers.uv.verify()
+    area = 4 * math.pi * ((rx * ry) ** 1.6 + (rx * rz) ** 1.6 + (ry * rz) ** 1.6) ** (1 / 1.6) / 3 ** (1 / 1.6)
+    for _ in range(int(area * dens)):
+        while True:
+            p = Vector((crng.uniform(-1, 1), crng.uniform(-1, 1), crng.uniform(-1, 1)))
+            if 0.05 < p.length <= 1:
+                break
+        p = p.normalized() * (0.55 + 0.45 * crng.random() ** 0.5)
+        pos = Vector((c[0] + p.x * rx, c[1] + p.y * ry, c[2] + p.z * rz))
+        nrm = (p.normalized() * 0.6 + Vector((crng.uniform(-1, 1), crng.uniform(-1, 1), crng.uniform(-1, 1)))).normalized()
+        a = nrm.orthogonal().normalized()
+        b2 = nrm.cross(a)
+        k = size * crng.uniform(0.7, 1.3) / 2
+        vs = [bm.verts.new(pos + (a * x + b2 * y) * k) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        f = bm.faces.new(vs)
+        for lp, (u_, v_) in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            lp[uv].uv = (u_, v_)
+
+
+def crown(mat, c, r, sx=1, sy=1, sz=1, jitter=0.18, size=0.75):
+    if CINE:
+        # 같은 개수의 난수를 쓰도록 속은 낮은 폴리 덩어리로 (나머지 배치가 낮 버전과 같아짐)
+        B.blob(M['leafcore'], c, r * 0.62, sx=sx, sy=sy, sz=sz, jitter=jitter)
+        leaf_cards(mat, c, r * sx, r * sy, r * sz, size=size)
+    else:
+        B.blob(mat, c, r, sx=sx, sy=sy, sz=sz, jitter=jitter)
+
+
 def tree(x, y, h=6.0, kind='round', s=1.0):
     if kind == 'pine':
         B.cyl(M['trunk'], x, y, 0.18 * s, 0, h * 0.55, seg=8)
@@ -772,16 +1171,23 @@ def tree(x, y, h=6.0, kind='round', s=1.0):
             a = rng.uniform(0, 2 * math.pi)
             r = rng.uniform(0.3, 1.4) * s
             z = h * rng.uniform(0.5, 0.95)
-            B.blob(M['leaf2'], (x + r * math.cos(a), y + r * math.sin(a), z), 1.3 * s,
-                   sx=rng.uniform(1.0, 1.5), sy=rng.uniform(1.0, 1.5), sz=0.45)
+            crown(M['leaf2'], (x + r * math.cos(a), y + r * math.sin(a), z), 1.3 * s,
+                  sx=rng.uniform(1.0, 1.5), sy=rng.uniform(1.0, 1.5), sz=0.45, size=0.55)
     else:
-        B.cyl(M['trunk'], x, y, 0.16 * s, 0, h * 0.5, seg=8)
+        B.cyl(M['trunk'], x, y, 0.16 * s, 0, h * 0.5, seg=24 if CINE else 8, r2=0.11 * s if CINE else None)
         mat = M['leaf3'] if kind == 'red' else M['leaf1']
-        B.blob(mat, (x, y, h * 0.68), h * 0.3, sz=0.9, jitter=0.12)
+        crown(mat, (x, y, h * 0.68), h * 0.3, sz=0.9, jitter=0.12)
         for i in range(4):
             a = rng.uniform(0, 2 * math.pi)
-            B.blob(mat, (x + 0.9 * s * math.cos(a), y + 0.9 * s * math.sin(a), h * rng.uniform(0.6, 0.85)),
-                   h * 0.2, jitter=0.15)
+            crown(mat, (x + 0.9 * s * math.cos(a), y + 0.9 * s * math.sin(a), h * rng.uniform(0.6, 0.85)),
+                  h * 0.2, jitter=0.15)
+        if CINE:   # 굵은 가지 몇 개
+            for i in range(4):
+                a = crng.uniform(0, 2 * math.pi)
+                d_ = Vector((math.cos(a) * 0.6, math.sin(a) * 0.6, 1.0)).normalized()
+                c0 = Vector((x, y, h * 0.42)) + d_ * h * 0.12
+                B.box(M['trunk'], c0, d_.orthogonal().normalized(), d_.cross(d_.orthogonal()).normalized(),
+                      0.12 * s, 0.12 * s, h * 0.26, up=d_)
 
 
 for x, y, h, k in [
@@ -794,6 +1200,8 @@ for x, y, h, k in [
     (47.0, 34.0, 7.0, 'round'), (64.0, 18.0, 7.0, 'round'),
 ]:
     tree(x, y, h, k)
+if CINE:
+    tree(46.24, 2.29, 8.5, 'round', s=2.3)             # 'facade' 컷 전경 나무 (기둥 역할)
 for i in range(16):                                    # 남서쪽 바깥 나무들
     tree(rng.uniform(-60, -20), rng.uniform(-62, -48), rng.uniform(6, 9), 'round')
 
@@ -855,61 +1263,138 @@ text3d('전주여울초등학교', 0.95, wAe.at(5.0, F + 0.06, 16.3), (math.radi
 text3d('전주여울초등학교', 0.5, wD.at(5.6, F + 0.27, 3.35), (math.radians(90), 0, 0), M['frame'], extrude=0.02)
 
 # ---------------------------------------------------------------- 하늘 · 조명
-world = bpy.data.worlds.new('sky')
-sc.world = world
-if world.node_tree is None:
-    world.use_nodes = True
-wn, wl = world.node_tree.nodes, world.node_tree.links
-bg = wn.get('Background') or wn.new('ShaderNodeBackground')
-wout = wn.get('World Output') or wn.new('ShaderNodeOutputWorld')
-wl.new(bg.outputs[0], wout.inputs[0])
-tc = wn.new('ShaderNodeTexCoord')
-sep = wn.new('ShaderNodeSeparateXYZ')
-wl.new(tc.outputs['Generated'], sep.inputs[0])
-sky = wn.new('ShaderNodeValToRGB')
-el = sky.color_ramp.elements
-el[0].position, el[0].color = 0.0, lin('#f2f5f6')
-el[1].position, el[1].color = 0.5, lin('#9cc7ec')
-el.new(0.1).color = lin('#e2edf4')
-wl.new(sep.outputs[2], sky.inputs['Fac'])
-# 구름
-div = wn.new('ShaderNodeVectorMath')
-div.operation = 'SCALE'
-add = wn.new('ShaderNodeMath')
-add.operation = 'ADD'
-add.inputs[1].default_value = 0.12
-wl.new(sep.outputs[2], add.inputs[0])
-inv = wn.new('ShaderNodeMath')
-inv.operation = 'DIVIDE'
-inv.inputs[0].default_value = 1.0
-wl.new(add.outputs[0], inv.inputs[1])
-wl.new(tc.outputs['Generated'], div.inputs[0])
-wl.new(inv.outputs[0], div.inputs['Scale'])
-cn = wn.new('ShaderNodeTexNoise')
-cn.inputs['Scale'].default_value = 1.6
-cn.inputs['Detail'].default_value = 8
-cn.inputs['Roughness'].default_value = 0.6
-wl.new(div.outputs[0], cn.inputs['Vector'])
-cr = wn.new('ShaderNodeValToRGB')
-cr.color_ramp.elements[0].position = 0.5
-cr.color_ramp.elements[1].position = 0.75
-wl.new(cn.outputs['Fac'], cr.inputs['Fac'])
-mix = wn.new('ShaderNodeMix')
-mix.data_type = 'RGBA'
-wl.new(cr.outputs['Color'], mix.inputs[0])
-wl.new(sky.outputs['Color'], mix.inputs[6])
-mix.inputs[7].default_value = lin('#f4f6f7')
-wl.new(mix.outputs[2], bg.inputs['Color'])
-bg.inputs['Strength'].default_value = 1.0
 
-sun = bpy.data.lights.new('sun', 'SUN')
-sun.energy = 3.6
-sun.angle = math.radians(2.5)
-sun.color = lin('#fff3e2')[:3]
-so = bpy.data.objects.new('sun', sun)
-sdir = Vector((math.cos(math.radians(48)) * 0.8, -math.cos(math.radians(48)) * 0.6, math.sin(math.radians(48))))
-so.rotation_euler = sdir.to_track_quat('Z', 'Y').to_euler()
-COL.objects.link(so)
+
+def sun_vec(az, el):
+    a_, e_ = math.radians(az), math.radians(el)
+    return Vector((math.sin(a_) * math.cos(e_), math.cos(a_) * math.cos(e_), math.sin(e_)))
+
+
+def cine_light():
+    world = bpy.data.worlds.new('sky_dusk')
+    sc.world = world
+    if world.node_tree is None:
+        world.use_nodes = True
+    wn, wl = world.node_tree.nodes, world.node_tree.links
+    bg = wn.get('Background') or wn.new('ShaderNodeBackground')
+    wout = wn.get('World Output') or wn.new('ShaderNodeOutputWorld')
+    wl.new(bg.outputs[0], wout.inputs[0])
+    sk = wn.new('ShaderNodeTexSky')
+    sk.sky_type = 'MULTIPLE_SCATTERING'
+    sk.sun_elevation = math.radians(SUN_EL)
+    sk.sun_rotation = math.radians(SUN_AZ)           # 0 = 북쪽, +90 = 동쪽 (직접 렌더로 확인)
+    sk.altitude = 60.0
+    sk.air_density = 1.0
+    sk.aerosol_density = 3.0
+    sk.ozone_density = 1.0
+    sk.sun_disc = True
+    sk.sun_intensity = 0.25
+    wl.new(sk.outputs['Color'], bg.inputs['Color'])
+    bg.inputs['Strength'].default_value = SKY_STR
+    sun = bpy.data.lights.new('sun', 'SUN')
+    sun.energy = SUN_E
+    sun.angle = math.radians(0.8)
+    sun.color = lin('#ffa255')[:3]
+    so = bpy.data.objects.new('sun', sun)
+    so.rotation_euler = sun_vec(SUN_AZ, SUN_EL).to_track_quat('Z', 'Y').to_euler()
+    COL.objects.link(so)
+    # 대기 안개 (빛줄기용). 밀도가 일정하면 Cycles 가 빠르게 계산한다.
+    if HAZE <= 0:
+        return _lamps()
+    hm = bpy.data.materials.new('haze')
+    if hm.node_tree is None:
+        hm.use_nodes = True
+    hn = hm.node_tree.nodes
+    for n_ in list(hn):
+        if n_.type != 'OUTPUT_MATERIAL':
+            hn.remove(n_)
+    vol = hn.new('ShaderNodeVolumePrincipled')
+    vol.inputs['Color'].default_value = lin('#e6ddd2')
+    vol.inputs['Density'].default_value = HAZE
+    vol.inputs['Anisotropy'].default_value = 0.6
+    hm.node_tree.links.new(vol.outputs[0], next(n_ for n_ in hn if n_.type == 'OUTPUT_MATERIAL').inputs['Volume'])
+    me = bpy.data.meshes.new('haze')
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=(HAZE_SIZE, HAZE_SIZE, 90), verts=bm.verts)
+    bmesh.ops.translate(bm, vec=(25, -15, 44), verts=bm.verts)
+    bm.to_mesh(me)
+    bm.free()
+    ho = bpy.data.objects.new('haze', me)
+    ho.data.materials.append(hm)
+    COL.objects.link(ho)
+    _lamps()
+
+
+def _lamps():
+    for i, p_ in enumerate(LAMP_PTS):
+        lt = bpy.data.lights.new(f'lamp{i}', 'POINT')
+        lt.energy = 120
+        lt.shadow_soft_size = 0.12
+        lt.color = lin('#ffc98a')[:3]
+        lo = bpy.data.objects.new(f'lamp{i}', lt)
+        lo.location = p_
+        COL.objects.link(lo)
+
+
+if CINE:
+    cine_light()
+else:
+    world = bpy.data.worlds.new('sky')
+    sc.world = world
+    if world.node_tree is None:
+        world.use_nodes = True
+    wn, wl = world.node_tree.nodes, world.node_tree.links
+    bg = wn.get('Background') or wn.new('ShaderNodeBackground')
+    wout = wn.get('World Output') or wn.new('ShaderNodeOutputWorld')
+    wl.new(bg.outputs[0], wout.inputs[0])
+    tc = wn.new('ShaderNodeTexCoord')
+    sep = wn.new('ShaderNodeSeparateXYZ')
+    wl.new(tc.outputs['Generated'], sep.inputs[0])
+    sky = wn.new('ShaderNodeValToRGB')
+    el = sky.color_ramp.elements
+    el[0].position, el[0].color = 0.0, lin('#f2f5f6')
+    el[1].position, el[1].color = 0.5, lin('#9cc7ec')
+    el.new(0.1).color = lin('#e2edf4')
+    wl.new(sep.outputs[2], sky.inputs['Fac'])
+    # 구름
+    div = wn.new('ShaderNodeVectorMath')
+    div.operation = 'SCALE'
+    add = wn.new('ShaderNodeMath')
+    add.operation = 'ADD'
+    add.inputs[1].default_value = 0.12
+    wl.new(sep.outputs[2], add.inputs[0])
+    inv = wn.new('ShaderNodeMath')
+    inv.operation = 'DIVIDE'
+    inv.inputs[0].default_value = 1.0
+    wl.new(add.outputs[0], inv.inputs[1])
+    wl.new(tc.outputs['Generated'], div.inputs[0])
+    wl.new(inv.outputs[0], div.inputs['Scale'])
+    cn = wn.new('ShaderNodeTexNoise')
+    cn.inputs['Scale'].default_value = 1.6
+    cn.inputs['Detail'].default_value = 8
+    cn.inputs['Roughness'].default_value = 0.6
+    wl.new(div.outputs[0], cn.inputs['Vector'])
+    cr = wn.new('ShaderNodeValToRGB')
+    cr.color_ramp.elements[0].position = 0.5
+    cr.color_ramp.elements[1].position = 0.75
+    wl.new(cn.outputs['Fac'], cr.inputs['Fac'])
+    mix = wn.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    wl.new(cr.outputs['Color'], mix.inputs[0])
+    wl.new(sky.outputs['Color'], mix.inputs[6])
+    mix.inputs[7].default_value = lin('#f4f6f7')
+    wl.new(mix.outputs[2], bg.inputs['Color'])
+    bg.inputs['Strength'].default_value = 1.0
+
+    sun = bpy.data.lights.new('sun', 'SUN')
+    sun.energy = 3.6
+    sun.angle = math.radians(2.5)
+    sun.color = lin('#fff3e2')[:3]
+    so = bpy.data.objects.new('sun', sun)
+    sdir = Vector((math.cos(math.radians(48)) * 0.8, -math.cos(math.radians(48)) * 0.6, math.sin(math.radians(48))))
+    so.rotation_euler = sdir.to_track_quat('Z', 'Y').to_euler()
+    COL.objects.link(so)
 
 # ---------------------------------------------------------------- 카메라
 VIEWS = {
@@ -939,6 +1424,86 @@ if args.cam:
     cams['custom'] = make_cam('cam_custom', tuple(float(x) for x in args.cam.split(',')))
 sc.camera = cams['custom' if args.cam else args.view]
 
+# ---------------------------------------------------------------- 시네마틱 컷 (원본 영상의 컷 순서를 따라감)
+# 원본(언리얼 성당)  → 여울초 버전
+#  스테인드글라스 클로즈업 → 'sign'     A동 간판 망원 클로즈업
+#  신랑 정면 와이드       → 'wide'     홈페이지 사진 구도로 천천히 들어감
+#  앞쪽 촛불 아웃포커스    → 'ball'     잔디 위 축구공 → 학교로 초점 이동
+#  제단 정면             → 'entrance' 현관 캐노피 정면
+#  기둥 뒤에서 옆으로      → 'facade'   큰 나무 기둥 뒤에서 본관 남쪽 면을 따라
+#  천장 올려다보기        → 'lookup'   원통·주황 타워를 아래에서 올려다보며 팬
+#  통로 따라 들어가기      → 'dolly'    운동장을 가로질러 학교로 전진
+_bx, _by = BALL[0], BALL[1]
+_bd = Vector((0 - 52.2, 2 - (-40.5), 0)).normalized()
+SHOTS = {
+    # dur(초), 카메라 시작/끝, 목표 시작/끝, 화각(가로) 시작/끝, 조리개, 초점(시작/끝 거리, None=목표까지), 초점 이동 구간, 렌즈 시프트
+    'sign': dict(dur=3.0, c0=(78.0, 2.0, 1.7), c1=(77.0, 8.0, 1.9), t0=(42.1, 19.8, 18.0), t1=(42.1, 20.6, 18.0),
+                 fov=(26.0, 24.5), fstop=2.8, shift=0.0),
+    'wide': dict(dur=4.5, c0=(66.0, -52.0, 1.7), c1=(58.5, -44.5, 2.1), t0=(-4.0, 4.0, 3.2), t1=(-4.0, 4.0, 3.6),
+                 fov=(78.0, 74.0), fstop=8.0, shift=0.1),
+    'ball': dict(dur=4.5, c0=(52.2, -40.5, 0.3), c1=tuple(Vector((52.2, -40.5, 0.32)) + _bd * 0.3),
+                 t0=(0.0, 2.0, 3.0), t1=(0.0, 2.0, 3.1), fov=(55.0, 53.0), fstop=1.4,
+                 focus=((Vector(BALL) - Vector((52.2, -40.5, 0.3))).length, 62.0), rack=(0.3, 0.75), shift=0.0),
+    'entrance': dict(dur=3.5, c0=(12.6, -17.0, 1.9), c1=(12.6, -13.0, 1.9), t0=(12.6, 10.0, 7.5), t1=(12.6, 10.0, 7.2),
+                     fov=(58.0, 56.0), fstop=4.0, shift=0.0),
+    'facade': dict(dur=4.5, c0=(49.0, 3.2, 1.6), c1=(48.2, 4.8, 1.8), t0=(10.0, 9.0, 7.0), t1=(8.0, 9.6, 7.0),
+                   fov=(70.0, 70.0), fstop=2.8, focus=(22.0, 22.0), shift=0.0),
+    'lookup': dict(dur=4.0, c0=(-2.6, -29.0, 0.9), c1=(-2.8, -17.5, 1.0), t0=(-13.0, -24.0, 17.0), t1=(-13.0, -10.5, 16.0),
+                   fov=(88.0, 88.0), fstop=5.6, shift=0.0),
+    'dolly': dict(dur=5.0, c0=(61.0, -44.0, 1.6), c1=(43.0, -27.5, 1.6), t0=(-3.0, 5.0, 5.0), t1=(-3.0, 5.0, 6.0),
+                  fov=(74.0, 72.0), fstop=8.0, shift=0.1),
+}
+SHOT_ORDER = ['sign', 'wide', 'ball', 'entrance', 'facade', 'lookup', 'dolly']
+
+
+def _ease(t):
+    return 0.75 * t + 0.25 * (0.5 - 0.5 * math.cos(math.pi * t))
+
+
+def _smooth(t, a, b):
+    if b <= a:
+        return 1.0 if t >= b else 0.0
+    x = min(1.0, max(0.0, (t - a) / (b - a)))
+    return x * x * (3 - 2 * x)
+
+
+def shot_pose(sh, t):
+    e = _ease(t)
+    c = Vector(sh['c0']).lerp(Vector(sh['c1']), e)
+    tg = Vector(sh['t0']).lerp(Vector(sh['t1']), e)
+    fov = sh['fov'][0] + (sh['fov'][1] - sh['fov'][0]) * e
+    if sh.get('focus'):
+        r = _smooth(t, *sh.get('rack', (0.0, 1.0)))
+        f0, f1 = sh['focus']
+        fd = math.exp(math.log(f0) + (math.log(f1) - math.log(f0)) * r)   # 거리는 로그로 보간해야 자연스럽다
+    else:
+        fd = (tg - c).length
+    return c, tg, fov, fd
+
+
+def place_cam(co, sh, t, fps=24):
+    c, tg, fov, fd = shot_pose(sh, t)
+    cam = co.data
+    cam.lens = 18 / math.tan(math.radians(fov) / 2)
+    cam.shift_y = sh.get('shift', 0.0)
+    cam.dof.use_dof = True
+    cam.dof.focus_distance = fd
+    cam.dof.aperture_fstop = sh['fstop']
+    cam.dof.aperture_blades = 7
+    co.location = c
+    q = (tg - c).to_track_quat('-Z', 'Y')
+    # 핸드헬드 느낌: 아주 작은 흔들림
+    sec = t * sh['dur']
+    wob = Vector((0.0009 * math.sin(sec * 1.7 + 0.3) + 0.0005 * math.sin(sec * 4.1),
+                  0.0007 * math.sin(sec * 1.3 + 1.1) + 0.0004 * math.sin(sec * 3.7), 0.0))
+    from mathutils import Euler
+    co.rotation_euler = (q.to_matrix() @ Euler((wob.x, wob.y, 0.0)).to_matrix()).to_euler()
+
+
+if args.shot:
+    shot_cam = make_cam('cam_shot', VIEWS['hero'])
+    sc.camera = shot_cam
+
 # ---------------------------------------------------------------- 렌더 설정
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'
@@ -957,12 +1522,77 @@ if args.view == 'photo':
     # 홈페이지 배너 사진은 세로로 약 8% 늘어나 있는 것으로 보여 비교용 렌더만 같은 비율로 맞춘다
     sc.render.pixel_aspect_x = 1.08
 sc.render.film_transparent = False
-sc.view_settings.view_transform = 'Standard'
-sc.view_settings.exposure = 0.15
+if CINE:
+    sc.view_settings.view_transform = 'AgX'
+    sc.view_settings.look = 'AgX - Medium High Contrast'
+    sc.view_settings.exposure = EXPO
+    sc.cycles.transparent_max_bounces = 32
+    sc.cycles.volume_bounces = 0
+    sc.cycles.max_bounces = 5
+    sc.cycles.adaptive_threshold = 0.02
+    sc.render.use_persistent_data = True
+else:
+    sc.view_settings.view_transform = 'Standard'
+    sc.view_settings.exposure = 0.15
 sc.render.image_settings.file_format = 'PNG'
+
+
+def export_model(path):
+    """언리얼로 가져갈 수 있게 내보낸다. 글씨(커브)는 메쉬로 바꾸고, 조명·안개는 뺀다."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    for ob in list(COL.objects):
+        if ob.type in ('FONT', 'CURVE'):
+            me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
+            nob = bpy.data.objects.new(ob.name + '_mesh', me)
+            nob.matrix_world = ob.matrix_world.copy()
+            COL.objects.link(nob)
+            bpy.data.objects.remove(ob)
+    for ob in list(COL.objects):
+        if ob.name == 'haze':
+            bpy.data.objects.remove(ob)
+    bpy.ops.object.select_all(action='DESELECT')
+    for ob in COL.objects:
+        if ob.type == 'MESH':
+            ob.select_set(True)
+    path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if path.endswith('.fbx'):
+        bpy.ops.export_scene.fbx(filepath=path, use_selection=True, object_types={'MESH'},
+                                 apply_scale_options='FBX_SCALE_UNITS', axis_forward='-Y', axis_up='Z',
+                                 mesh_smooth_type='FACE', path_mode='COPY')
+    else:
+        bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_apply=True)
+    print('exported', path)
+
+
+if args.export:
+    addon_utils.enable('io_scene_fbx', default_set=True)
+    addon_utils.enable('io_scene_gltf2', default_set=True)
+    export_model(args.export)
+    args.norender = True
 
 if args.blend:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.blend))
+if args.shot and not args.norender:
+    sh = SHOTS[args.shot]
+    nfr = max(2, round(sh['dur'] * args.fps))
+    if args.t >= 0:
+        place_cam(shot_cam, sh, args.t)
+        sc.render.filepath = os.path.abspath(args.out)
+        bpy.ops.render.render(write_still=True)
+        print('saved', sc.render.filepath)
+    else:
+        os.makedirs(args.seq, exist_ok=True)
+        fend = nfr if args.fend < 0 else min(nfr, args.fend)
+        for f in range(args.fstart, fend, args.fstep):
+            outp = os.path.join(os.path.abspath(args.seq), f'{args.shot}_{f:04d}.png')
+            if os.path.exists(outp):
+                continue
+            place_cam(shot_cam, sh, f / (nfr - 1))
+            sc.render.filepath = outp
+            bpy.ops.render.render(write_still=True)
+            print('frame', args.shot, f, '/', nfr, flush=True)
+    args.norender = True
 if not args.norender:
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     sc.render.filepath = os.path.abspath(args.out)
