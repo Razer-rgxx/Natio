@@ -20,7 +20,5 @@ $BPY "$HERE/camfit.py" -- "$S/proj/school_day.blend" "$S" cast      # 최적 카
 $PY "$HERE/depthfix.py" "$S"                                        # 깊이 다듬기
 $PY "$HERE/prep_tex.py" "$S"                                        # 텍스처 (사진, 하늘, 알파)
 $BPY "$HERE/projscene.py" -- "$S" check "$S/proj/check.png"         # 원래 각도 확인
-for sh in wide bwing cylinder entrance sign outro; do
-  $BPY "$HERE/projscene.py" -- "$S" shot $sh "$S/proj/frames" 1920 804
-done
+$BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 wide,bwing,cylinder,entrance,sign,outro
 "$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"

@@ -45,7 +45,7 @@ def emit_mat(name, img_path, alpha_path=None):
     em = nt.nodes.new('ShaderNodeEmission')
     tx = nt.nodes.new('ShaderNodeTexImage')
     tx.image = bpy.data.images.load(img_path)
-    tx.interpolation = 'Cubic'
+    tx.interpolation = 'Linear'
     tx.extension = 'EXTEND'
     nt.links.new(tx.outputs['Color'], em.inputs['Color'])
     em.inputs['Strength'].default_value = 1.0
@@ -133,7 +133,7 @@ COL.objects.link(sk)
 
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'
-sc.cycles.samples = 12
+sc.cycles.samples = int(os.environ.get('SPP', '3'))
 sc.cycles.use_adaptive_sampling = False
 sc.cycles.max_bounces = 0
 sc.cycles.use_denoising = False
@@ -143,6 +143,8 @@ sc.view_settings.view_transform = 'Standard'
 sc.view_settings.look = 'None'
 sc.view_settings.exposure = 0.0
 sc.render.image_settings.file_format = 'PNG'
+sc.render.image_settings.compression = 0
+sc.cycles.debug_use_spatial_splits = False
 sc.render.use_persistent_data = True
 world = bpy.data.worlds.new('w')
 sc.world = world
@@ -238,5 +240,28 @@ if mode == 'shot':
                 continue
             make_cam(shot_cam_params(name, fi / (nfr - 1)), (Wd, Hd))
             render(outp)
+if mode == 'anim':
+    # 카메라를 프레임마다 키프레임으로 넣고 애니메이션 렌더 (장면을 한 번만 올려서 빠름)
+    outd, Wd, Hd = argv[2], int(argv[3]), int(argv[4])
+    names = argv[5].split(',')
+    fps = int(os.environ.get('FPS', '24'))
+    os.makedirs(outd, exist_ok=True)
+    co = make_cam(shot_cam_params(names[0], 0), (Wd, Hd))
+    cam = co.data
+    sc.render.fps = fps
+    for name in names:
+        co.animation_data_clear()
+        cam.animation_data_clear()
+        nfr = int(round(DUR[name] * fps))
+        for fi in range(nfr):
+            o_, q_, lens_, shift_, _ = cam_basis(shot_cam_params(name, fi / (nfr - 1)))
+            co.location, co.rotation_euler = o_, q_.to_euler()
+            cam.lens, cam.shift_y = lens_, shift_
+            for ob_, path in ((co, 'location'), (co, 'rotation_euler'), (cam, 'lens'), (cam, 'shift_y')):
+                ob_.keyframe_insert(path, frame=fi + 1)
+        sc.frame_start, sc.frame_end = 1, nfr
+        sc.render.filepath = os.path.join(outd, f'{name}_')
+        bpy.ops.render.render(animation=True)
+        print('shot done', name, nfr, flush=True)
 if len(argv) > 6 and argv[6].endswith('.blend'):
     bpy.ops.wm.save_as_mainfile(filepath=argv[6])
