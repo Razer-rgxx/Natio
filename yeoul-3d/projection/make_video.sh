@@ -16,7 +16,7 @@ N=$i; FPS=24
 DUR=$(python3 -c "print($N/$FPS)")
 FO=$(python3 -c "print(max(0,$N/$FPS-1.2))")
 ffmpeg -y -loglevel error -framerate $FPS -i "$TMP/seq_%05d.png" \
-  -vf "vignette=angle=PI/7,noise=alls=5:allf=t,pad=1920:1080:0:138:black,fade=t=in:st=0:d=0.8,fade=t=out:st=$FO:d=1.2,format=yuv420p" \
-  -c:v libx264 -preset slow -crf 17 -movflags +faststart "$OUT"
+  -vf "vignette=angle=PI/7,noise=alls=${GRAIN:-3}:allf=t,pad=1920:1080:0:138:black,fade=t=in:st=0:d=0.8,fade=t=out:st=$FO:d=1.2,format=yuv420p" \
+  -c:v libx264 -preset slow -crf ${CRF:-17} -movflags +faststart "$OUT"
 rm -rf "$TMP"
 echo "video $OUT frames=$N dur=${DUR}s"
