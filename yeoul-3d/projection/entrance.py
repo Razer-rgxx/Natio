@@ -66,8 +66,14 @@ front[(canopy | pillars) & win] = 1
 # 현관 양옆: 초록 창틀이 나무로 오인돼 화단 판(y=5)으로 튀어나온 조각들을 벽으로 되돌린다
 dep0 = 1.0 / np.maximum(inv, 1e-9)
 Yw = o[1] + dirs[..., 1] * dep0
-trees = (poly([(640, 322), (690, 318), (760, 322), (836, 326), (836, 400), (640, 400)])
-         | poly([(996, 326), (1060, 318), (1200, 318), (1200, 400), (996, 400)]))
+trees = ((poly([(640, 322), (690, 318), (760, 322), (836, 326), (836, 400), (640, 400)])
+          | poly([(996, 326), (1060, 318), (1200, 318), (1200, 400), (996, 400)]))
+         & ~box(676, 328, 856, 352))                                # 파란 차양은 벽에 붙어 있음
+# 다각형 안에서도 실제 잎 색(초록, 너무 밝지 않음)인 곳만 나무로 본다
+val = hsv[..., 2].astype(int)
+leaf = ((hue >= 25) & (hue <= 95) & (sat >= 45) & (val < 215)).astype(np.uint8)
+leaf = cv2.dilate(cv2.morphologyEx(leaf, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), np.ones((3, 3), np.uint8)) > 0
+trees &= leaf
 lamps = (box(700, 304, 734, 319) | box(715, 317, 723, 396)          # 왼쪽 태양광 가로등
          | box(1082, 268, 1130, 286) | box(1090, 286, 1110, 312) | box(1101, 300, 1110, 396))
 ground_rows = yy >= 399
@@ -88,7 +94,7 @@ def fill_from(valid, val, holes):
     return out
 
 
-inv = fill_from(wide & ~stray, inv, stray)
+inv = fill_from(wide & ~stray & ~trees & ~lamps & (Yw >= 8.7), inv, stray)   # 벽 깊이로만 채움
 print('stray fixed', int(stray.sum()))
 inv_f = plane_inv(Y_FACADE)
 inv_c = plane_inv(Y_CANOPY)
@@ -114,15 +120,84 @@ inv_bg = np.where(win, inv_f, inv_bg)                            # 현관 창 �
 inv_b = np.where(back, np.minimum(inv_bg, new) / 1.004, 0.0)     # 앞 물체보다 항상 뒤
 np.save(f'{S}/proj/invdepth_back_e.npy', inv_b.astype(np.float32))
 
-# 텍스처: 원본 해상도에서 앞 물체를 지우고(FSR) 4배로 올려 구멍 자리만 바꿔 넣는다
+# 텍스처: 앞 물체 뒤를 원본 해상도에서 채우고 4배로 올려 구멍 자리만 바꿔 넣는다.
+#  - 기둥 뒤: 양옆 벽·문틀을 가로로 이어 붙임 (문틀의 가로줄이 이어짐)
+#  - 캐노피 뒤: 위(2층 벽)와 아래(문 위) 사이를 세로로 이어 붙임
+#  - 난간·단 뒤: 바로 위(문 아래쪽)를 아래로 늘임
+#  - 나무·가로등 뒤: 주변에서 무늬를 이어 채움(FSR)
+
+
+def fill_dir(img, hole, valid, axis, reach=30, only_prev=False):
+    a = (img if axis == 1 else img.transpose(1, 0, 2)).astype(np.float32).copy()
+    h = hole if axis == 1 else hole.T
+    v = valid if axis == 1 else valid.T
+    done = np.zeros_like(h)
+    for y in range(h.shape[0]):
+        xs = np.nonzero(h[y])[0]
+        if xs.size == 0:
+            continue
+        cut = np.nonzero(np.diff(xs) > 1)[0]
+        for s0, e0 in zip(np.r_[xs[0], xs[cut + 1]], np.r_[xs[cut], xs[-1]]):
+            L = next((x for x in range(s0 - 1, max(s0 - 1 - reach, -1), -1) if v[y, x]), None)
+            Rr = None if only_prev else next((x for x in range(e0 + 1, min(e0 + 1 + reach, h.shape[1])) if v[y, x]), None)
+            if L is None and Rr is None:
+                continue
+            if L is None or Rr is None:
+                a[y, s0:e0 + 1] = a[y, L if Rr is None else Rr]
+            else:
+                tt = ((np.arange(s0, e0 + 1) - L) / (Rr - L))[:, None]
+                a[y, s0:e0 + 1] = a[y, L] * (1 - tt) + a[y, Rr] * tt
+            done[y, s0:e0 + 1] = True
+    if axis == 0:
+        a, done = a.transpose(1, 0, 2), done.T
+    return a, done
+
+
+def fill_up_copy(img, hole, valid):
+    """세로 구멍 줄마다, 구멍 높이만큼 위쪽에 있는 벽을 그대로 내려 복사 (벽 무늬 유지)."""
+    a = img.copy()
+    done = np.zeros_like(hole)
+    for x in range(hole.shape[1]):
+        ys_ = np.nonzero(hole[:, x])[0]
+        if ys_.size == 0:
+            continue
+        cut = np.nonzero(np.diff(ys_) > 1)[0]
+        for s0, e0 in zip(np.r_[ys_[0], ys_[cut + 1]], np.r_[ys_[cut], ys_[-1]]):
+            L = e0 - s0 + 2
+            if s0 - L < 0:
+                continue
+            srcr = np.arange(s0, e0 + 1) - L
+            ok = valid[srcr, x]
+            a[np.arange(s0, e0 + 1)[ok], x] = a[srcr[ok], x]
+            done[np.arange(s0, e0 + 1)[ok], x] = True
+    return a, done
+
+
 tex = np.asarray(Image.open(f'{S}/proj/tex_photo.png').convert('RGB'))
 k = tex.shape[1] // W
 bx0, by0, bx1, by1 = WX0 - 16, WY0 - 16, min(W, WX1 + 16), H
-hole = (cv2.dilate(fm, np.ones((5, 5), np.uint8)) > 0)[by0:by1, bx0:bx1]
-src = ph[by0:by1, bx0:bx1].copy()
+cr = (slice(by0, by1), slice(bx0, bx1))
+d3 = np.ones((3, 3), np.uint8)
+hP = cv2.dilate((pillars & win).astype(np.uint8), d3)[cr] > 0
+hC = (cv2.dilate(((front == 1) & ~pillars).astype(np.uint8), d3)[cr] > 0) & ~hP
+hR = (cv2.dilate((front == 2).astype(np.uint8), d3)[cr] > 0) & ~hP & ~hC
+hT = (cv2.dilate((front == 3).astype(np.uint8), np.ones((5, 5), np.uint8))[cr] > 0) & ~hP & ~hC & ~hR
+hole = hP | hC | hR | hT
+img = ph[cr].astype(np.float32)
+left = hole.copy()
+img, dn = fill_dir(img, hP, ~hole, axis=1, reach=25)
+left &= ~dn
+img, dn = fill_up_copy(img, hC, ~left)                  # 캐노피 뒤: 바로 위 벽 무늬를 내려 복사
+left &= ~dn
+img, dn = fill_dir(img, hC & left, ~left, axis=0, reach=40)
+left &= ~dn
+img, dn = fill_dir(img, hR, ~left, axis=0, reach=40, only_prev=True)
+left &= ~dn
+src = np.ascontiguousarray(np.clip(img, 0, 255).astype(np.uint8))
+print('fill: directional', int((hole & ~left).sum()), 'FSR', int(left.sum()), 'mean', src[hole & ~left].mean(0).round(1))
 dst = np.zeros_like(src)
-cv2.xphoto.inpaint(src, (~hole).astype(np.uint8), dst, cv2.xphoto.INPAINT_FSR_FAST)
-dst = cv2.GaussianBlur(dst, (0, 0), 0.8)
+cv2.xphoto.inpaint(src, (~left).astype(np.uint8), dst, cv2.xphoto.INPAINT_FSR_FAST)
+dst = np.where(hole[..., None], cv2.GaussianBlur(dst, (0, 0), 0.7), dst)
 up = cv2.resize(dst, ((bx1 - bx0) * k, (by1 - by0) * k), interpolation=cv2.INTER_CUBIC)
 h4 = cv2.resize(hole.astype(np.float32), ((bx1 - bx0) * k, (by1 - by0) * k), interpolation=cv2.INTER_LINEAR)
 h4 = cv2.GaussianBlur(h4, (0, 0), 2)[..., None]
@@ -130,6 +205,8 @@ out = tex.copy()
 reg = out[by0 * k:by1 * k, bx0 * k:bx1 * k].astype(np.float32)
 out[by0 * k:by1 * k, bx0 * k:bx1 * k] = np.clip(reg * (1 - h4) + up * h4, 0, 255).astype(np.uint8)
 Image.fromarray(out).save(f'{S}/proj/tex_back_e.png', compress_level=1)
+np.save(f'{S}/proj/back_fill_e.npy', np.pad(hole, ((by0, H - by1), (bx0, W - bx1))))
+Image.fromarray(dst).save(f'{S}/proj/back_fill_e_1x.png')
 
 # 확인용
 vis = ph.copy()

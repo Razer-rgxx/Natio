@@ -20,8 +20,11 @@ $BPY "$HERE/camfit.py" -- "$S/proj/school_day.blend" "$S" cast      # 최적 카
 $PY "$HERE/depthfix.py" "$S"                                        # 깊이 다듬기
 $PY "$HERE/prep_tex.py" "$S"                                        # 텍스처 (사진, 하늘, 알파)
 $PY "$HERE/entrance.py" "$S"                                        # 현관 층 분리 (진입 컷용)
+NOMOS_ONNX="$S/models/nomos.onnx" $PY "$HERE/upscale.py" "$S/proj/photo_x4_ai.png" "$S/proj/entr_x16_ai.png" 3040,960,4440,1620
+$PY "$HERE/tex8.py" "$S"                                            # 현관 주변 16배 → 8배 텍스처
 $BPY "$HERE/projscene.py" -- "$S" check "$S/proj/check.png"         # 원래 각도 확인
 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 wide,bwing,cylinder,sign
 ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 enter   # 현관 안으로
+TEX8=1 ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 enter4  # 20초 영상 첫 컷
 ORDER="wide bwing cylinder sign enter" FADE_OUT=0.45 FADE_HOLD=0.6 \
   "$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"

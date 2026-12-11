@@ -112,13 +112,14 @@ if ENTR:
     f4 = np.stack([fr[:-1, :-1], fr[:-1, 1:], fr[1:, :-1], fr[1:, 1:]], 0)
     b4 = bk[:-1, :-1] & bk[:-1, 1:] & bk[1:, :-1] & bk[1:, 1:]
     q &= ~((f4.min(0) != f4.max(0)) & (ratio > 1.015) & b4)
-pm = emit_mat('photo', f'{S}/proj/tex_photo.png', f'{S}/proj/tex_alpha.png')
+T8 = '8' if os.environ.get('TEX8', '0') == '1' else ''   # 현관 주변 16배 AI 확대를 넣은 8배 텍스처 (tex8.py)
+pm = emit_mat('photo', f'{S}/proj/tex_photo{T8}.png', f'{S}/proj/tex_alpha.png')
 grid_mesh('photo_mesh', verts, uvs, q, pm)
 if ENTR:
     invb = np.load(f'{S}/proj/invdepth_back_e.npy').astype(np.float64)
     depb = np.where(bk, 1.0 / np.maximum(invb, 1e-9), 0.0)
     grid_mesh('photo_back_e', org[None, None, :] + dirs * depb[..., None], uvs, b4,
-              emit_mat('back_e', f'{S}/proj/tex_back_e.png', f'{S}/proj/tex_alpha.png'))
+              emit_mat('back_e', f'{S}/proj/tex_back_e{T8}.png', f'{S}/proj/tex_alpha.png'))
 # 뒤쪽 보조 층 (찢어진 틈 뒤를 채움, 찢지 않음)
 if BACK:
     invb = np.load(f'{S}/proj/invdepth_back.npy').astype(np.float64)
@@ -146,7 +147,7 @@ COL.objects.link(sk)
 
 
 
-def turf_plane():
+def turf_plane(name='turf', xr=(-8.0, 70.0), yr=(-62.0, 1.1), rows=slice(408, 420), z=0.004, gain=1.0, step=1.0):
     """가까운 운동장 바닥: 사진은 바닥 몇 줄이 수십 m를 덮어 다가가면 줄무늬가 된다.
     사진보다 크게 늘어나 보이는 곳은 사진 잔디 색(열마다 측정)에 잔결만 얹은 바닥으로 덮고,
     나머지는 투명하게 해 원래 사진 바닥이 보이게 한다."""
@@ -156,7 +157,6 @@ def turf_plane():
     ph_ = px_.reshape(im_.size[1], im_.size[0], 4)[::-1, :, :3].astype(np.float64)
     bpy.data.images.remove(im_)
     ov_ = np.load(f'{S}/proj/mask_overlay.npy')
-    rows = slice(408, 420)
     colc = np.zeros((PW, 3))
     good = np.zeros(PW, bool)
     for x in range(PW):
@@ -171,21 +171,22 @@ def turf_plane():
     colc = np.stack([np.convolve(np.pad(colc[:, c], 90, mode='edge'), k_, 'valid') for c in range(3)], 1)
     lin = np.where(colc <= 0.04045, colc / 12.92, ((colc + 0.055) / 1.055) ** 2.4)
     f_px = (PW / 2) / math.tan(P[6] / 2)
-    xs = np.arange(-8.0, 70.01, 1.0)
-    ys = np.arange(-62.0, 1.101, 1.0)
+    xs = np.arange(xr[0], xr[1] + 1e-3, step)
+    ys = np.arange(yr[0], yr[1] + 1e-3, step)
     gx, gy = np.meshgrid(xs, ys)
     ang = P[3] - np.arctan2(gy - P[1], gx - P[0])
     col = np.clip(PW / 2 + f_px * np.tan(np.clip(ang, -1.4, 1.4)), 0, PW - 1)
     vc = lin[np.round(col).astype(int)]
     ny, nx = gx.shape
-    verts = np.stack([gx, gy, np.full_like(gx, 0.004)], -1).reshape(-1, 3)
+    vc = vc * gain
+    verts = np.stack([gx, gy, np.full_like(gx, z)], -1).reshape(-1, 3)
     a_ = (np.arange(ny - 1)[:, None] * nx + np.arange(nx - 1)[None, :]).ravel()
     quads = np.stack([a_, a_ + 1, a_ + nx + 1, a_ + nx], 1)
-    me_ = bpy.data.meshes.new('turf')
+    me_ = bpy.data.meshes.new(name)
     me_.from_pydata(verts.tolist(), [], quads.tolist())
     ca = me_.color_attributes.new('col', 'FLOAT_COLOR', 'POINT')
     ca.data.foreach_set('color', np.concatenate([vc.reshape(-1, 3), np.ones((vc.size // 3, 1))], 1).astype(np.float32).ravel())
-    m = bpy.data.materials.new('turf')
+    m = bpy.data.materials.new(name)
     if m.node_tree is None:
         m.use_nodes = True
     nt = m.node_tree
@@ -223,7 +224,7 @@ def turf_plane():
     cd = N('ShaderNodeCameraData')
     dR = N('ShaderNodeVectorMath')
     dR.operation = 'DISTANCE'
-    dR.inputs[1].default_value = (P[0], P[1], 0.004)
+    dR.inputs[1].default_value = (P[0], P[1], z)
     L(tc.outputs['Object'], dR.inputs[0])
     rat = N('ShaderNodeMath')
     rat.operation = 'DIVIDE'
@@ -242,13 +243,15 @@ def turf_plane():
     L(tp.outputs[0], mx.inputs[1])
     L(em.outputs[0], mx.inputs[2])
     L(mx.outputs[0], out.inputs['Surface'])
-    ob_ = bpy.data.objects.new('turf', me_)
+    ob_ = bpy.data.objects.new(name, me_)
     ob_.data.materials.append(m)
     COL.objects.link(ob_)
 
 
 if os.environ.get('TURF', '1' if ENTR else '0') == '1':
     turf_plane()
+    # 울타리와 현관 단 사이 화단 바닥 (사진에선 울타리·생울타리 뒤라 안 보이는 곳이 길게 늘어남)
+    turf_plane('bed', xr=(-5.5, 46.0), yr=(1.2, 5.45), rows=slice(391, 397), z=0.012, gain=0.8, step=0.25)
 
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'
@@ -328,7 +331,7 @@ SHOTS = {
     'sign':     [(0.0, (0.0, 0.0, 6.0, 28.5, 12.5, 12.0)), (1.0, (0.8, 0.0, 9.0, 29.2, 12.7, 11.0))],
     'outro':    [(0.0, (0.0, 0.0, 8.0, 4.5, 8.6, 38.0)), (1.0, (0.0, 0.0, -1.0, 4.5, 8.4, 45.0))],
 }
-DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6}
+DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6, 'enter4': 4.0}
 
 
 # ---- 경로 컷: 월드 좌표로 움직이는 카메라 (현관으로 들어가기)
@@ -337,32 +340,42 @@ _DOOR_PX = (908, 368)                         # 현관 왼쪽 칸 유리문 (사
 _dv = dirs[_DOOR_PX[1], _DOOR_PX[0]]
 DOOR = org + _dv * ((9.7 - org[1]) / _dv[1])
 _ray = DOOR - org
-# 접근(0~6 s, 사진 해상도가 버티는 절반 거리까지 낮게) → 가속해 현관문 안으로(6~7 s) → 어둠
-PATHS = {'enter': 7.6}
-_T = PATHS['enter']
-_ta, _td = 6.0 / _T, 7.0 / _T
-# s: 사진 카메라(0) → 현관문(1) 사이 비율. 울타리 s≈0.87, 기둥 줄 s≈0.94
-ENTER_S = _Pchip([0, .10, .45, _ta, _ta + .07, _td, 1.0], [0, .035, .30, .58, .80, .985, .99])
-_vc_s = _Pchip([0, .5, _ta, 1.0], [8.2, 6.0, 5.0, 4.0])
-_yaw_s = _Pchip([0, .5, 1.0], [5.0, 12.0, 12.0])
-_hf = _Pchip([0, .5, _ta, _td, 1.0], [42.0, 46.0, 52.0, 72.0, 75.0])
+# 경로 설정: s = 사진 카메라(0) → 현관문(1) 사이 비율 (울타리 s≈0.87, 기둥 줄 s≈0.94)
+#  - enter : 7.6초. 0~6초 낮게 접근(사진 해상도가 버티는 절반 거리까지) → 6~7초 가속해 문 안으로 → 어둠
+#  - enter4: 4초. 20초 영상 첫 컷용. 처음부터 날아가는 속도로 출발, 살짝 기울며(뱅킹) 돌진
+_P = {
+    'enter': dict(T=7.6, s=([0, .10, .45, .789, .859, .921, 1.0], [0, .035, .30, .58, .80, .985, .99]),
+                  yaw=([0, .5, 1.0], [5.0, 12.0, 12.0]), vc=([0, .5, .789, 1.0], [8.2, 6.0, 5.0, 4.0]),
+                  hf=([0, .5, .789, .921, 1.0], [42.0, 46.0, 52.0, 72.0, 75.0]),
+                  roll=([0, 1.0], [0.0, 0.0]), w=(0.55, 0.35)),
+    'enter4': dict(T=4.0, s=([0, .2, .68, .84, .93, 1.0], [0, .17, .62, .86, .975, .99]),
+                   yaw=([0, .45, 1.0], [5.0, 12.0, 12.0]), vc=([0, .45, .68, 1.0], [8.0, 6.0, 5.0, 4.0]),
+                   hf=([0, .45, .68, .84, .93, 1.0], [44.0, 48.0, 52.0, 56.0, 70.0, 75.0]),
+                   roll=([0, .3, .62, .86, 1.0], [0.0, 1.6, 0.5, -0.8, 0.0]), w=(0.5, 0.35)),
+}
+_PI = {k: {kk: (_Pchip(*v) if kk in ('s', 'yaw', 'vc', 'hf', 'roll') else v) for kk, v in c.items()}
+       for k, c in _P.items()}
+PATHS = {k: c['T'] for k, c in _P.items()}
 
 
 def path_cam_params(name, t):
-    s_ = float(ENTER_S(t))
+    c = _PI[name]
+    s_ = float(c['s'](t))
     pos = org + _ray * s_
     pos[2] = org[2] + _ray[2] * s_ ** 2.5          # 접근하는 동안은 낮게, 마지막에 문 높이로
     to = DOOR - pos
     yaw_D = math.degrees(P[3] - math.atan2(to[1], to[0]))
     el_D = math.degrees(math.atan2(to[2], math.hypot(to[0], to[1])))
-    w = min(max((t - 0.55) / 0.35, 0.0), 1.0)
+    w0, wd = c['w']
+    w = min(max((t - w0) / wd, 0.0), 1.0)
     w = w * w * (3 - 2 * w)
-    yaw_d = (1 - w) * float(_yaw_s(t)) + w * yaw_D
-    vc_d = (1 - w) * float(_vc_s(t)) + w * (el_D + 0.5)
-    hf = float(_hf(t))
+    yaw_d = (1 - w) * float(c['yaw'](t)) + w * yaw_D
+    vc_d = (1 - w) * float(c['vc'](t)) + w * (el_D + 0.5)
+    hf = float(c['hf'](t))
     lens_ = 18 / math.tan(math.radians(hf) / 2)
     shift_ = math.tan(math.radians(vc_d) - P[4]) * lens_ / 36.0
-    return [pos[0], pos[1], pos[2], P[3] - math.radians(yaw_d), P[4], 0.0, math.radians(hf), shift_, 1.0]
+    return [pos[0], pos[1], pos[2], P[3] - math.radians(yaw_d), P[4], math.radians(float(c['roll'](t))),
+            math.radians(hf), shift_, 1.0]
 
 
 def shot_cam_params(name, t):
