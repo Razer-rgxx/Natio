@@ -26,12 +26,10 @@ $BPY "$HERE/projscene.py" -- "$S" check "$S/proj/check.png"         # 원래 각
 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 wide,bwing,cylinder,sign
 ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 enter   # 현관 안으로
 TEX8=1 ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 enter4  # 20초 영상 첫 컷
-# 졸업식 20초: 낮 등교(walkin) + 노을 하교(leave)
-$PY "$HERE/sky_gold.py" "$S"                                        # 노을 하늘
 $PY "$HERE/gold_alpha.py" "$S"                                      # 지붕 위 흰 하늘 조각 지운 알파
-ENTR=1 SPP=4 MB=0.5 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 walkin
-ENTR=1 SPP=4 MB=0.5 SKYTEX="$S/proj/tex_sky_gold.png" ALPHATEX="$S/proj/tex_alpha_gold.png" \
-  TINT=0.95,0.64,0.40 TGAMMA=1.2 $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 leave
+# 졸업식 20초 (확대 연출)
+TEX8=1 ENTR=1 SPP=4 MB=0.5 ALPHATEX="$S/proj/tex_alpha_gold.png" \
+  $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 gradzoom
 ORDER="wide bwing cylinder sign enter" FADE_OUT=0.45 FADE_HOLD=0.6 \
   "$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"
 "$HERE/make_grad.sh" "$S/proj/frames" "$S/school/media/song.mp3" "$S/yeoul_graduation20.mp4"   # 교가는 학교 홈페이지에서
