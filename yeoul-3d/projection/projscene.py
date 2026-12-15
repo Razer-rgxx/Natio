@@ -35,6 +35,28 @@ def cam_basis(p):
     return Vector((x, y, z)), q, 18 / math.tan(hfov / 2), shift, asp
 
 
+# TINT='r,g,b' (선형 곱), TGAMMA=감마: 노을 장면에서 낮 사진을 저녁빛으로
+_TINT = os.environ.get('TINT')
+_TGAMMA = float(os.environ.get('TGAMMA', '1.0'))
+
+
+def tint(nt, col):
+    if _TINT:
+        mm = nt.nodes.new('ShaderNodeMix')
+        mm.data_type = 'RGBA'
+        mm.blend_type = 'MULTIPLY'
+        mm.inputs['Factor'].default_value = 1.0
+        nt.links.new(col, mm.inputs['A'])
+        mm.inputs['B'].default_value = tuple(float(v) for v in _TINT.split(',')) + (1.0,)
+        col = mm.outputs['Result']
+    if _TGAMMA != 1.0:
+        g = nt.nodes.new('ShaderNodeGamma')
+        g.inputs['Gamma'].default_value = _TGAMMA
+        nt.links.new(col, g.inputs['Color'])
+        col = g.outputs['Color']
+    return col
+
+
 def emit_mat(name, img_path, alpha_path=None):
     m = bpy.data.materials.new(name)
     if m.node_tree is None:
@@ -48,7 +70,10 @@ def emit_mat(name, img_path, alpha_path=None):
     tx.image = bpy.data.images.load(img_path)
     tx.interpolation = 'Linear'
     tx.extension = 'EXTEND'
-    nt.links.new(tx.outputs['Color'], em.inputs['Color'])
+    col = tx.outputs['Color']
+    if alpha_path:      # 사진 재질만 (하늘 제외): 노을빛 색조
+        col = tint(nt, col)
+    nt.links.new(col, em.inputs['Color'])
     em.inputs['Strength'].default_value = 1.0
     if alpha_path:
         ta = nt.nodes.new('ShaderNodeTexImage')
@@ -113,13 +138,14 @@ if ENTR:
     b4 = bk[:-1, :-1] & bk[:-1, 1:] & bk[1:, :-1] & bk[1:, 1:]
     q &= ~((f4.min(0) != f4.max(0)) & (ratio > 1.015) & b4)
 T8 = '8' if os.environ.get('TEX8', '0') == '1' else ''   # 현관 주변 16배 AI 확대를 넣은 8배 텍스처 (tex8.py)
-pm = emit_mat('photo', f'{S}/proj/tex_photo{T8}.png', f'{S}/proj/tex_alpha.png')
+ALPHA = os.environ.get('ALPHATEX', f'{S}/proj/tex_alpha.png')   # 노을: tex_alpha_gold.png (gold_alpha.py)
+pm = emit_mat('photo', f'{S}/proj/tex_photo{T8}.png', ALPHA)
 grid_mesh('photo_mesh', verts, uvs, q, pm)
 if ENTR:
     invb = np.load(f'{S}/proj/invdepth_back_e.npy').astype(np.float64)
     depb = np.where(bk, 1.0 / np.maximum(invb, 1e-9), 0.0)
     grid_mesh('photo_back_e', org[None, None, :] + dirs * depb[..., None], uvs, b4,
-              emit_mat('back_e', f'{S}/proj/tex_back_e{T8}.png', f'{S}/proj/tex_alpha.png'))
+              emit_mat('back_e', f'{S}/proj/tex_back_e{T8}.png', ALPHA))
 # 뒤쪽 보조 층 (찢어진 틈 뒤를 채움, 찢지 않음)
 if BACK:
     invb = np.load(f'{S}/proj/invdepth_back.npy').astype(np.float64)
@@ -142,7 +168,7 @@ uvl = me.uv_layers.new(name='UV')
 for li, lp in enumerate(me.loops):
     uvl.data[li].uv = corners[lp.vertex_index][1]
 sk = bpy.data.objects.new('sky', me)
-sk.data.materials.append(emit_mat('sky', f'{S}/proj/tex_sky.png'))
+sk.data.materials.append(emit_mat('sky', os.environ.get('SKYTEX', f'{S}/proj/tex_sky.png')))   # SKYTEX: 노을 하늘 등
 COL.objects.link(sk)
 
 
@@ -218,7 +244,7 @@ def turf_plane(name='turf', xr=(-8.0, 70.0), yr=(-62.0, 1.1), rows=slice(408, 42
         L(mr.outputs['Result'], mm.inputs['B'])
         mul = mm.outputs['Result']
     em = N('ShaderNodeEmission')
-    L(mul, em.inputs['Color'])
+    L(tint(nt, mul), em.inputs['Color'])
     # 사진 카메라에서의 거리 / 지금 카메라에서의 거리 = 사진 바닥이 늘어나는 정도.
     # 1.12배까지는 사진 그대로, 1.4배를 넘으면 잔디 바닥으로
     cd = N('ShaderNodeCameraData')
@@ -331,7 +357,7 @@ SHOTS = {
     'sign':     [(0.0, (0.0, 0.0, 6.0, 28.5, 12.5, 12.0)), (1.0, (0.8, 0.0, 9.0, 29.2, 12.7, 11.0))],
     'outro':    [(0.0, (0.0, 0.0, 8.0, 4.5, 8.6, 38.0)), (1.0, (0.0, 0.0, -1.0, 4.5, 8.4, 45.0))],
 }
-DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6, 'enter4': 4.0}
+DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6, 'enter4': 4.0, 'walkin': 6.0, 'leave': 12.0}
 
 
 # ---- 경로 컷: 월드 좌표로 움직이는 카메라 (현관으로 들어가기)
@@ -352,6 +378,13 @@ _P = {
                    yaw=([0, .45, 1.0], [5.0, 12.0, 12.0]), vc=([0, .45, .68, 1.0], [8.0, 6.0, 5.0, 4.0]),
                    hf=([0, .45, .68, .84, .93, 1.0], [44.0, 48.0, 52.0, 56.0, 70.0, 75.0]),
                    roll=([0, .3, .62, .86, 1.0], [0.0, 1.6, 0.5, -0.8, 0.0]), w=(0.5, 0.35)),
+    # 졸업식 20초: 아침에 현관 쪽으로 걸어가듯 다가가고(walkin), 같은 자리에서 노을로 바뀐 뒤 천천히 멀어짐(leave)
+    'walkin': dict(T=6.0, s=([0, .1, .5, .9, 1.0], [0, .012, .15, .288, .30]),
+                   yaw=([0, .5, 1.0], [5.0, 8.5, 11.0]), vc=([0, .5, 1.0], [8.2, 7.3, 6.5]),
+                   hf=([0, 1.0], [44.0, 40.0]), roll=([0, 1.0], [0.0, 0.0]), w=(2.0, 1.0)),
+    'leave': dict(T=12.0, s=([0, .06, .35, .62, .70, 1.0], [.30, .296, .17, .012, 0, 0]),
+                  yaw=([0, .35, .7, 1.0], [11.0, 8.0, 4.4, 4.0]), vc=([0, .7, 1.0], [6.5, 8.4, 8.4]),
+                  hf=([0, .7, 1.0], [40.0, 46.0, 46.6]), roll=([0, 1.0], [0.0, 0.0]), w=(2.0, 1.0)),
 }
 _PI = {k: {kk: (_Pchip(*v) if kk in ('s', 'yaw', 'vc', 'hf', 'roll') else v) for kk, v in c.items()}
        for k, c in _P.items()}
