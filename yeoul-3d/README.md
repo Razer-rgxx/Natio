@@ -110,6 +110,29 @@ BPY=…/bpy-python PY=…/opencv-python ./projection/run_all.sh 작업폴더
 CUT=swing SFX=$S/sfx_swing.wav ./projection/make_grad.sh $S/proj/frames $S/school/media/song.mp3 out.mp4
 ```
 
+## 게임: 여울초 졸업 스윙 (`game/`)
+
+브라우저에서 바로 하는 3D 게임. 블렌더로 만든 여울초 모델 위를 거미줄로 날아다니며
+1~6학년 배지 6개를 모으고, 노란 계단탑 꼭대기에서 졸업장을 받으면 끝난다 (기록 측정).
+
+- 조작 (컴퓨터): WASD 이동 · Space 점프 · 마우스 왼쪽 누르고 있기 = 스윙(놓으면 날아감) ·
+  오른쪽 클릭/E = 당기기(보이는 곳으로 쭉 날아가기) · 벽에 닿으면 매달림, W 로 오르기 · R 처음 자리
+- 조작 (휴대폰): 왼쪽 엄지 이동 · 오른쪽 드래그 시점 · 스윙/점프/당기기 버튼
+- 주인공은 노란 후드에 학사모를 쓴 여울초 학생 (특정 만화 캐릭터 아님)
+
+파일
+- `game/index.html` : 게임 전체 (three.js 0.149 를 CDN 에서 불러옴)
+- `game/school.json` : 학교 모델 (재질별 삼각형, 위치는 2 cm 단위 Int16 → base64)
+- `game/nanum-sub.woff2` : 화면에 쓰는 글자만 남긴 나눔고딕 ExtraBold
+- `game/export_game.py` : 모델을 다시 뽑을 때
+
+```bash
+<bpy 파이썬> game/export_game.py          # build_school.py 를 돌려 school.json 생성
+cd game && python3 -m http.server 8000    # http://localhost:8000 에서 플레이
+```
+
+충돌·조준은 0.5 m 칸 높이 지도(부딪히는 것 / 거미줄이 붙는 것 = + 나뭇잎)를 불러올 때 만든다.
+
 ## 출처
 
 - 지도 데이터: © OpenStreetMap contributors, ODbL (`data/plan.json`)
