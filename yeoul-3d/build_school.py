@@ -1200,7 +1200,7 @@ for x, y, h, k in [
     (47.0, 34.0, 7.0, 'round'), (64.0, 18.0, 7.0, 'round'),
 ]:
     tree(x, y, h, k)
-if CINE:
+if CINE and not os.environ.get('YEOUL_GAME'):   # 게임용으로 뽑을 때는 뺌
     tree(46.24, 2.29, 8.5, 'round', s=2.3)             # 'facade' 컷 전경 나무 (기둥 역할)
 for i in range(16):                                    # 남서쪽 바깥 나무들
     tree(rng.uniform(-60, -20), rng.uniform(-62, -48), rng.uniform(6, 9), 'round')

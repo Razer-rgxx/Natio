@@ -133,6 +133,43 @@ cd game && python3 -m http.server 8000    # http://localhost:8000 에서 플레�
 
 충돌·조준은 0.5 m 칸 높이 지도(부딪히는 것 / 거미줄이 붙는 것 = + 나뭇잎)를 불러올 때 만든다.
 
+## 게임: 여울초 졸업 스윙 — 고도 엔진판 (`godot/`)
+
+같은 학교 모델을 고도(Godot) 4.8 로 옮겨 실사 쪽으로 다시 만든 판. 배지 6개 + 졸업장, 기록 측정은 같다.
+
+- 그림: Forward+ (그림자 4096, SSAO·SSIL·SDFGI·SSR·부피 안개, AgX 톤매핑), 벽돌·패널·인조잔디·아스팔트·보도블록·
+  나무껍질·잎 카드는 실제 크기(m)에 맞춘 PBR 텍스처(색·노멀·ORM), 구름 낀 하늘 셰이더, 반사 프로브.
+  그래픽 낮음/중간/높음 (처음 실행 때 프레임을 재서 자동 선택). 웹판은 Compatibility(WebGL 2)로 낮춰서 돈다.
+- 움직임: 진자 스윙(줄 길이 당김, 놓는 순간 잘 놓으면 가속), 벽 달리기/오르기·벽 점프·꼭대기 올라서기,
+  당기기(지붕 끝이면 올라앉고, 도착 0.5초 안에 Space = 크게 날아오르기), 다이브, 높은 곳 착지 구르기,
+  낮은 턱 자동 넘기, 누르고 있으면 공중에서 계속 붙을 곳 찾기.
+- 카메라: 어깨 뒤 시점, 속도에 따라 거리·화각(70→92°)·속도선, 스윙 기울기, 벽에서는 위를 봄, 게임패드 오른쪽 스틱.
+- 주인공: 블렌더로 만든 뼈대 있는 학생(노란 후드·학사모·파란 가방, 19개 뼈). 자세는 `hero_anim.gd` 가 코드로 만든다.
+  특정 만화·영화 캐릭터나 옷·로고를 쓰지 않았다 (움직임 방식만 비슷).
+- 조작: WASD · Space 점프 · 왼쪽 클릭 누르고 있기 = 스윙 · 오른쪽 클릭/E = 당기기 · Shift 전력질주 · C 다이브 ·
+  R 처음 자리 · Esc 메뉴 · H 도움말. 게임패드: RT 스윙 · LT 당기기 · A 점프 · B 다이브.
+
+파일
+- `godot/project.godot`, `scenes/main.tscn` : 프로젝트 (고도 4.8 에서 열기)
+- `godot/scripts/` : `main.gd`(진행·UI) · `player.gd`(움직임·카메라·거미줄) · `hero_anim.gd`(자세) ·
+  `world.gd`(하늘·빛·모델·충돌·품질) · `mats.gd`(재질 이름 → PBR) · `sky.gdshader` · `speed.gdshader` · `autotest.gd`
+- `godot/assets/` : `school.glb`(학교, m 단위 UV) · `hero.glb` · `tex/`(PBR 텍스처) · `sfx/`(효과음) · 글꼴
+- `godot/tools/` : 자산을 다시 만드는 스크립트
+  - `export_glb.py` (bpy) : build_school.py → school.glb
+  - `make_hero.py` (bpy) : 주인공 → hero.glb
+  - `make_textures.py` / `make_sfx.py` (numpy) : 텍스처 · 효과음
+  - `pack_web.py` : 웹 내보내기를 아티팩트에 올릴 모양으로 (pck 를 두 조각으로 나눔)
+- `godot/export_presets.cfg` : Windows(exe 하나에 pck 포함) · Web(스레드 없음)
+
+```bash
+<bpy 파이썬> godot/tools/export_glb.py && <bpy 파이썬> godot/tools/make_hero.py
+python3 godot/tools/make_textures.py && python3 godot/tools/make_sfx.py
+godot --headless --path godot --export-release "Windows Desktop" ../build/win/YeoulSwing.exe
+godot --headless --path godot --export-release "Web" ../build/web/index.html && python3 godot/tools/pack_web.py
+godot --path godot -- --shots=/tmp/shots          # 자동 점검: 스윙·당기기·벽타기 화면을 찍고 위치 기록
+godot --path godot -- --shots=/tmp/pose --pose    # 동작별 자세를 옆·뒤에서 찍기
+```
+
 ## 출처
 
 - 지도 데이터: © OpenStreetMap contributors, ODbL (`data/plan.json`)

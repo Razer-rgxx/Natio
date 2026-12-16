@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>여울초 졸업 스윙 (고도 엔진판)</title>
+<meta name="claude:search" content="고도(Godot) 엔진으로 만든 3D 액션 게임. 실사 재질로 만든 전주여울초등학교 위를 거미줄을 쏘아 스윙하고, 벽을 타고 오르고, 당겨 날아오르며 1~6학년 배지와 졸업장을 모은다. 영웅 액션 게임 같은 웹 스윙 게임으로, 키보드·마우스 또는 게임패드로 PC 브라우저에서 즐긴다.">
+<style>
+html,body{margin:0;height:100%;background:#16335f;overflow:hidden}
+#canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
+#boot{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(#1f56b0,#7fb0e6 70%,#3f8a3a 70.2%,#2f6f2c);font:16px/1.5 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#13233f;padding:16px;box-sizing:border-box}
+.card{background:#fff8e8;border:4px solid #1b3a7a;border-radius:22px;padding:26px 30px;max-width:560px;width:100%;box-shadow:0 10px 0 rgba(10,25,60,.35)}
+.sub{margin:0;color:#c4501f;font-weight:800;font-size:14px}
+h1{font-size:44px;line-height:1.05;margin:6px 0 10px;color:#1b3a7a}
+h1 b{color:#c4501f}
+p{margin:6px 0}
+.bar{height:16px;background:#e5dcc6;border-radius:8px;overflow:hidden;margin:16px 0 6px;border:2px solid #1b3a7a}
+.bar i{display:block;height:100%;width:0;background:#f2c418;transition:width .2s}
+#msg{font-weight:700}
+.keys{font-size:14px;color:#33405c}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">브라우저가 캔버스를 지원하지 않습니다.</canvas>
+<div id="boot"><div class="card">
+<p class="sub">전주여울초등학교 졸업 기념 게임 · 고도 엔진판</p>
+<h1>여울초 <b>졸업 스윙</b></h1>
+<p>PC의 크롬·엣지 권장 (WebGL 2). 처음 한 번 약 60MB를 받습니다.</p>
+<div class="bar"><i id="fill"></i></div>
+<p id="msg">불러오는 중…</p>
+<p class="keys">왼쪽 클릭 누르고 있기 = 스윙 · 오른쪽 클릭 = 당기기 · Shift 전력질주 · Space 점프 · 화면을 클릭하면 마우스가 잠깁니다 (Esc로 풀기)</p>
+</div></div>
+<script src="index.js"></script>
+<script>
+{
+const WASM = __WASM__;
+const PARTS = __PARTS__;
+const total = WASM + PARTS.reduce((a, p) => a + p[1], 0);
+const fill = document.getElementById('fill');
+const msg = document.getElementById('msg');
+const boot = document.getElementById('boot');
+let wasmDone = 0, pckDone = 0;
+const show = () => {
+  const k = Math.min(1, (wasmDone + pckDone) / total);
+  fill.style.width = (k * 100).toFixed(1) + '%';
+  msg.textContent = '불러오는 중… ' + ((wasmDone + pckDone) / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB';
+};
+const fail = (e) => { console.error(e); msg.textContent = '실행할 수 없어요: ' + (e && e.message ? e.message : e); fill.style.background = '#c4501f'; };
+const getBytes = async (url, size) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' (' + r.status + ')');
+  const buf = new Uint8Array(size);
+  const rd = r.body.getReader();
+  let off = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    buf.set(value, off);
+    off += value.length;
+    pckDone += value.length;
+    show();
+  }
+  return buf;
+};
+const missing = Engine.getMissingFeatures({ threads: false });
+if (missing.length) {
+  fail('이 브라우저에 필요한 기능이 없어요 — ' + missing.join(', '));
+} else {
+  const engine = new Engine({
+    args: [], canvasResizePolicy: 2, executable: 'index', experimentalVK: false,
+    fileSizes: { 'index.wasm': WASM }, focusCanvas: true, gdextensionLibs: [],
+    onProgress: (c) => { wasmDone = c; show(); },
+  });
+  Promise.all([engine.init('index'), ...PARTS.map((p) => getBytes(p[0], p[1]))]).then(async (res) => {
+    const parts = res.slice(1);
+    const pck = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+    let o = 0;
+    for (const b of parts) { pck.set(b, o); o += b.length; }
+    msg.textContent = '시작하는 중…';
+    await engine.preloadFile(pck.buffer, 'index.pck');
+    await engine.start({ args: ['--main-pack', 'index.pck'] });
+    boot.remove();
+  }).catch(fail);
+}
+}
+</script>
+</body>
+</html>
