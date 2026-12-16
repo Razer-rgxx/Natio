@@ -263,9 +263,20 @@ def turf_plane(name='turf', xr=(-8.0, 70.0), yr=(-62.0, 1.1), rows=slice(408, 42
     fade.inputs['To Min'].default_value = 0.0
     fade.inputs['To Max'].default_value = 1.0
     L(rat.outputs['Value'], fade.inputs['Value'])
+    # 사진에 안 찍힌 가까운 바닥(사진 카메라에서 약 33 m 안쪽)은 늘 잔디로 덮는다 (높이 날 때 흰 바닥 방지)
+    near = N('ShaderNodeMapRange')
+    near.inputs['From Min'].default_value = 33.0
+    near.inputs['From Max'].default_value = 40.0
+    near.inputs['To Min'].default_value = 1.0
+    near.inputs['To Max'].default_value = 0.0
+    L(dR.outputs['Value'], near.inputs['Value'])
+    amax = N('ShaderNodeMath')
+    amax.operation = 'MAXIMUM'
+    L(fade.outputs['Result'], amax.inputs[0])
+    L(near.outputs['Result'], amax.inputs[1])
     tp = N('ShaderNodeBsdfTransparent')
     mx = N('ShaderNodeMixShader')
-    L(fade.outputs['Result'], mx.inputs[0])
+    L(amax.outputs['Value'], mx.inputs[0])
     L(tp.outputs[0], mx.inputs[1])
     L(em.outputs[0], mx.inputs[2])
     L(mx.outputs[0], out.inputs['Surface'])
@@ -357,7 +368,7 @@ SHOTS = {
     'sign':     [(0.0, (0.0, 0.0, 6.0, 28.5, 12.5, 12.0)), (1.0, (0.8, 0.0, 9.0, 29.2, 12.7, 11.0))],
     'outro':    [(0.0, (0.0, 0.0, 8.0, 4.5, 8.6, 38.0)), (1.0, (0.0, 0.0, -1.0, 4.5, 8.4, 45.0))],
 }
-DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6, 'enter4': 4.0, 'walkin': 8.75, 'leave': 12.75, 'gradzoom': 15.8}
+DUR = {'wide': 6.0, 'bwing': 5.0, 'cylinder': 5.0, 'entrance': 4.5, 'sign': 4.5, 'outro': 6.0, 'enter': 7.6, 'enter4': 4.0, 'walkin': 8.75, 'leave': 12.75, 'gradzoom': 15.8, 'swing': 15.8}
 
 
 # ---- 경로 컷: 월드 좌표로 움직이는 카메라 (현관으로 들어가기)
@@ -422,7 +433,145 @@ def path_cam_params(name, t):
             math.radians(hf), shift_, 1.0]
 
 
+
+# ---------------------------------------------------------------------------
+# 거미줄 스윙 (1인칭): 지붕에 줄을 쏘고, 떨어졌다가 앞으로 휙 올라가기를 몇 번,
+# 마지막엔 현관 캐노피에 줄을 걸고 문 안으로 돌진. 사진 한 장 장면이라 카메라는
+# 원래 사진 위치 앞쪽(문까지 거리의 30% 안, 좌우 ±3 m, 높이 1~9 m)에서만 크게 움직인다.
+# 시간 키는 초. s=문 쪽으로 간 비율, lat=오른쪽(m), z=높이(m), yaw=오른쪽으로 돌린 각(°),
+# pitch=올려다본 각(°), roll=기울기(°), hf=가로 화각(°)
+def _anchor(px, py):
+    return org + dirs[py, px] / inv[py, px]
+
+
+SW_ANCH = {'stair': _anchor(790, 75), 'roofR': _anchor(1150, 25), 'mid': _anchor(920, 45),
+           'red': _anchor(530, 140), 'wingR': _anchor(1250, 60),
+           'canopy': _anchor(int(os.environ.get('CAN_X', '930')), int(os.environ.get('CAN_Y', '322')))}
+SWING_T = 15.8
+# 스윙 한 번 = 진자 반 주기: 바닥에서 가장 빠르고 꼭대기에서 잠깐 멈춘다.
+# (시작, 끝, 손, 기준점, 시작 높이, 바닥 높이, 끝 높이, s 시작, s 끝, 좌우 시작, 좌우 끝, 기울기)
+SWINGS = [(0.60, 2.80, 'L', 'stair', 3.0, 1.2, 6.0, 0.000, 0.060, 0.0, -2.5, 10.0),
+          (2.80, 5.00, 'R', 'roofR', 6.0, 1.4, 7.0, 0.060, 0.120, -2.5, 2.5, -11.0),
+          (5.00, 7.20, 'L', 'red', 7.0, 1.5, 7.5, 0.120, 0.180, 2.5, -2.0, 11.0),
+          (7.20, 9.80, 'R', 'wingR', 7.5, 1.4, 9.5, 0.180, 0.265, -2.0, 0.5, -12.0)]
+
+
+def _swing_keys():
+    th0 = math.radians(60)
+    K = {k: [] for k in ('s', 'lat', 'z', 'pitch', 'roll', 'hf')}
+    K['s'] += [(0.0, 0.0)]; K['lat'] += [(0.0, 0.0)]; K['z'] += [(0.0, 3.0)]
+    K['pitch'] += [(0.0, 8.0)]; K['roll'] += [(0.0, 0.0)]; K['hf'] += [(0.0, 46.0)]
+    for (ta, tb, hand, key, za, zb, ze, sa, sb, la, lb, rl) in SWINGS:
+        for i in range(0 if ta == SWINGS[0][0] else 1, 21):
+            u = i / 20
+            th = -th0 * math.cos(math.pi * u)
+            pr = (math.sin(th) + math.sin(th0)) / (2 * math.sin(th0))     # 앞으로 간 정도 (바닥에서 가장 빠름)
+            pr = 0.8 * pr + 0.2 * u
+            h = (1 - math.cos(th)) / (1 - math.cos(th0))                  # 바닥 0, 양 끝 1
+            z = zb + h * ((za if u < 0.5 else ze) - zb)
+            t = ta + u * (tb - ta)
+            K['s'].append((t, sa + pr * (sb - sa)))
+            K['lat'].append((t, la + pr * (lb - la)))
+            K['z'].append((t, z))
+            K['pitch'].append((t, 9.0 - 6.0 * math.sin(math.pi * u)))     # 꼭대기에선 앞을, 바닥에선 조금 아래로
+            K['roll'].append((t, rl * math.sin(math.pi * u)))
+            K['hf'].append((t, 46.0 + 6.0 * math.sin(math.pi * u)))
+    # 꼭대기에서 떠 있기 (교가 절정) → 캐노피에 줄 걸고 문 안으로
+    K['s'] += [(11.2, 0.285), (12.6, 0.30), (13.5, 0.55), (14.0, 0.80), (14.45, 0.97), (15.0, 0.985), (15.8, 0.99)]
+    K['lat'] += [(11.2, 0.0), (12.6, -0.5), (14.0, -0.1), (15.8, 0.0)]
+    K['z'] += [(10.8, 9.8), (12.6, 8.2), (13.5, 4.2), (14.0, 2.6), (14.45, 2.0), (15.8, 1.97)]
+    K['pitch'] += [(10.8, 7.0), (12.6, 4.0)]
+    K['roll'] += [(12.6, 0.0), (13.6, -5.0), (14.45, 0.0), (15.8, 0.0)]
+    K['hf'] += [(10.8, 44.0), (12.6, 42.0), (13.8, 56.0), (14.45, 70.0), (15.8, 75.0)]
+    K['yaw'] = [(0, 6.0), (2.8, 4.5), (5.0, 7.5), (7.2, 7.0), (9.8, 10.0), (12.6, 11.0), (15.8, 12.0)]
+    return K
+
+
+SW = _swing_keys()
+# 줄: (쏘기 시작, 닿음, 놓음, 손, 기준점). 꼭대기 직전에 놓고 바로 다음 줄을 쏜다
+WEBS = [(ta - 0.15, ta, tb - 0.08, hand, key) for (ta, tb, hand, key, *_r) in SWINGS] + \
+       [(12.45, 12.60, 14.55, 'R', 'canopy')]
+_SWI = {k: _Pchip([a for a, _ in v], [b for _, b in v]) for k, v in SW.items()}
+_hdir = (DOOR - org)[:2] / np.linalg.norm((DOOR - org)[:2])
+_lat = np.array([_hdir[1], -_hdir[0]])
+
+
+def swing_cam_params(t):
+    sec = t * SWING_T
+    g = {k: float(f(min(max(sec, f.x[0]), f.x[-1]))) for k, f in _SWI.items()}
+    pos = org + (DOOR - org) * g['s']
+    pos[:2] += _lat * g['lat']
+    pos[2] = g['z']
+    yaw_d, pit = g['yaw'], g['pitch']
+    # 마지막 돌진: 시선을 문으로
+    w = min(max((sec - 12.9) / 1.1, 0.0), 1.0)
+    w = w * w * (3 - 2 * w)
+    if w > 0:
+        to = DOOR - pos
+        yaw_D = math.degrees(P[3] - math.atan2(to[1], to[0]))
+        pit_D = math.degrees(math.atan2(to[2], math.hypot(to[0], to[1]))) + 0.5
+        yaw_d = (1 - w) * yaw_d + w * yaw_D
+        pit = (1 - w) * pit + w * pit_D
+    return [pos[0], pos[1], pos[2], P[3] - math.radians(yaw_d), math.radians(pit),
+            math.radians(g['roll']), math.radians(g['hf']), 0.0, 1.0]
+
+
+_web_ob = None
+
+
+def web_update(t, frame=None):
+    """줄(가는 원뿔)을 손 위치(화면 아래 밖)에서 기준점 쪽으로. 쏘는 동안은 길이가 늘어난다."""
+    global _web_ob
+    if _web_ob is None:
+        import bmesh
+        me_ = bpy.data.meshes.new('web')
+        bm = bmesh.new()
+        bmesh.ops.create_cone(bm, cap_ends=False, segments=8, radius1=0.004, radius2=0.07, depth=1.0)
+        bmesh.ops.translate(bm, verts=bm.verts, vec=(0, 0, 0.5))       # 밑면이 원점, 끝이 z=1
+        bm.to_mesh(me_)
+        bm.free()
+        m = bpy.data.materials.new('web')
+        m.use_nodes = True
+        nt = m.node_tree
+        for n in list(nt.nodes):
+            nt.nodes.remove(n)
+        em = nt.nodes.new('ShaderNodeEmission')
+        em.inputs['Color'].default_value = (0.86, 0.88, 0.92, 1)
+        em.inputs['Strength'].default_value = 1.0
+        out = nt.nodes.new('ShaderNodeOutputMaterial')
+        nt.links.new(em.outputs[0], out.inputs['Surface'])
+        me_.materials.append(m)
+        _web_ob = bpy.data.objects.new('web', me_)
+        _web_ob.rotation_mode = 'QUATERNION'
+        COL.objects.link(_web_ob)
+    sec = t * SWING_T
+    o_, q_, _, _, _ = cam_basis(swing_cam_params(t))
+    vis = None
+    for t0, t1, t2, hand, key in WEBS:
+        if t0 <= sec < t2:
+            vis = (t0, t1, hand, SW_ANCH[key])
+    if vis is None:
+        _web_ob.scale = (0, 0, 0)
+        _web_ob.location = o_
+    else:
+        t0, t1, hand, A = vis
+        hl = Vector((0.26 if hand == 'R' else -0.26, -0.42, -0.45))     # 카메라 기준 (오른/왼손, 아래, 앞)
+        H = o_ + q_.to_matrix() @ hl
+        d = Vector(A) - H
+        L = d.length
+        f = min(max((sec - t0) / (t1 - t0), 0.0), 1.0)
+        f = 1 - (1 - f) ** 2
+        _web_ob.location = H
+        _web_ob.rotation_quaternion = d.to_track_quat('Z', 'Y')
+        _web_ob.scale = (max(f, 0.02), max(f, 0.02), max(L * f, 1e-3))
+    if frame is not None:
+        for path in ('location', 'rotation_quaternion', 'scale'):
+            _web_ob.keyframe_insert(path, frame=frame)
+
+
 def shot_cam_params(name, t):
+    if name == 'swing':
+        return swing_cam_params(t)
     if name in PATHS:
         return path_cam_params(name, t)
     ks = SHOTS[name]
@@ -471,7 +620,9 @@ if mode == 'anim':
         nfr = int(round(DUR[name] * fps))
         for fi in range(nfr):
             o_, q_, lens_, shift_, _ = cam_basis(shot_cam_params(name, fi / (nfr - 1)))
-            co.location, co.rotation_euler = o_, q_.to_euler()
+            co.location, co.rotation_euler = o_, q_.to_euler('XYZ', co.rotation_euler)   # 오일러 각이 튀지 않게
+            if name == 'swing':
+                web_update(fi / (nfr - 1), fi + 1)
             cam.lens, cam.shift_y = lens_, shift_
             for ob_, path in ((co, 'location'), (co, 'rotation_euler'), (cam, 'lens'), (cam, 'shift_y')):
                 ob_.keyframe_insert(path, frame=fi + 1)
@@ -489,4 +640,6 @@ if mode == 'stills':
     os.makedirs(outd, exist_ok=True)
     for tv in argv[6].split(','):
         make_cam(shot_cam_params(name, float(tv)), (Wd, Hd))
+        if name == 'swing':
+            web_update(float(tv))
         render(os.path.join(outd, f'{name}_t{float(tv):.2f}.png'))

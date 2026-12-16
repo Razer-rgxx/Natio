@@ -6,6 +6,8 @@
 #   FONT        : 글꼴 파일 (기본 $S/fonts_dl/NanumMyeongjo-Bold.ttf, 나눔명조 OFL)
 #   SONG_AT     : 교가에서 쓸 시작 위치(초). 60.45초가 소절 시작이고 20초 뒤 노래가 자연스럽게 끝난다.
 #   LEN         : 전체 길이(초, 기본 20)
+#   CUT         : 쓸 컷 이름 (기본 gradzoom, 거미줄 스윙은 swing)
+#   SFX         : 효과음 wav (sfx.py, 영상 0초에 맞춤). 있으면 교가와 섞는다
 # (노을 버전은 노을 느낌이 안 나서 접었다. 이전 버전은 git 기록에 있음)
 set -e
 FR=$(cd "$1" && pwd); SONG=$2; OUT=$3
@@ -17,14 +19,19 @@ TMP=$(mktemp -d)
 printf '%s' "${TITLE:-졸업을 축하합니다}" > "$TMP/title.txt"
 printf '%s' "${SUB:-전주여울초등학교}" > "$TMP/sub.txt"
 FPS=24
-N=$(ls "$FR" | grep -c '^gradzoom_[0-9]*\.png$')
+CUT=${CUT:-gradzoom}
+N=$(ls "$FR" | grep -c "^${CUT}_[0-9]*\.png$")
 CLIP=$(python3 -c "print($N/$FPS)")
 CF=$(python3 -c "print($CLIP-0.9)")          # 문 앞에서 검게
 T0=$(python3 -c "print($CLIP-0.2)")          # 문구 들어오는 시각
 FO=$(python3 -c "print($LEN-0.8)")
+AIN=(); AMIX=""
+if [ -n "$SFX" ]; then   # 효과음: 교가는 조금 줄이고 위에 얹는다
+  AIN=(-i "$SFX"); AMIX=",volume=${SONG_VOL:-0.8}[song];[2:a]volume=${SFX_VOL:-1.0}[fx];[song][fx]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95"
+fi
 ffmpeg -y -loglevel error \
-  -framerate $FPS -i "$FR/gradzoom_%04d.png" \
-  -ss $SONG_AT -t $LEN -i "$SONG" \
+  -framerate $FPS -i "$FR/${CUT}_%04d.png" \
+  -ss $SONG_AT -t $LEN -i "$SONG" "${AIN[@]}" \
   -filter_complex "
 [0:v]fps=$FPS,format=rgb24,
   vignette=angle=PI/7,noise=alls=${GRAIN:-3}:allf=t,
@@ -38,7 +45,7 @@ ffmpeg -y -loglevel error \
   x=(w-text_w)/2:y=h/2+26:
   alpha='clip((t-$T0-0.7)/1.2,0,1)',
   fade=t=out:st=$FO:d=0.8,format=yuv420p[v];
-[1:a]afade=t=in:st=0:d=0.25,afade=t=out:st=$(python3 -c "print($LEN-0.8)"):d=0.8[au]" \
+[1:a]afade=t=in:st=0:d=0.25,afade=t=out:st=$(python3 -c "print($LEN-0.8)"):d=0.8$AMIX[au]" \
   -map "[v]" -map "[au]" -c:v libx264 -preset slow -crf ${CRF:-17} -c:a aac -b:a 192k \
   -t $LEN -movflags +faststart "$OUT"
 rm -rf "$TMP"

@@ -30,6 +30,12 @@ $PY "$HERE/gold_alpha.py" "$S"                                      # 지붕 위
 # 졸업식 20초 (확대 연출)
 TEX8=1 ENTR=1 SPP=4 MB=0.5 ALPHATEX="$S/proj/tex_alpha_gold.png" \
   $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 gradzoom
+# 거미줄 스윙
+$PY "$HERE/sky_clean.py" "$S"                                       # 하늘 위쪽 세로 줄 정리
+TEX8=1 ENTR=1 SPP=4 MB=0.5 ALPHATEX="$S/proj/tex_alpha_gold.png" SKYTEX="$S/proj/tex_sky_clean.png" \
+  $BPY "$HERE/projscene.py" -- "$S" anim "$S/proj/frames" 1920 804 swing
+$PY "$HERE/sfx.py" "$S" "$HERE/projscene.py" "$S/sfx_swing.wav" 20
 ORDER="wide bwing cylinder sign enter" FADE_OUT=0.45 FADE_HOLD=0.6 \
   "$HERE/make_video.sh" "$S/proj/frames" "$S/yeoul_real.mp4"
 "$HERE/make_grad.sh" "$S/proj/frames" "$S/school/media/song.mp3" "$S/yeoul_graduation20.mp4"   # 교가는 학교 홈페이지에서
+CUT=swing SFX="$S/sfx_swing.wav" "$HERE/make_grad.sh" "$S/proj/frames" "$S/school/media/song.mp3" "$S/yeoul_swing20.mp4"
