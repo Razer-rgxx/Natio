@@ -1,0 +1,12 @@
+# Godot 4
+.godot/
+/android/
+*.tmp
+
+# 내보내기 결과물
+/build/
+/export/
+
+# OS
+.DS_Store
+Thumbs.db
