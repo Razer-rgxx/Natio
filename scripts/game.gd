@@ -40,7 +40,7 @@ const GAUGE_DISGUISED := 15.0
 const GAUGE_BULLET := 1.5
 
 var state: int = State.TITLE
-var state_since_ms := 0
+var state_time := 0.0  # 현재 상태가 된 뒤 흐른 게임 시간(초)
 
 var hearts := MAX_HEARTS
 var mana := MAX_MANA
@@ -85,7 +85,7 @@ func reset() -> void:
 
 func set_state(s: int) -> void:
 	state = s
-	state_since_ms = Time.get_ticks_msec()
+	state_time = 0.0
 	if s == State.PLAYING:
 		get_tree().paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -103,15 +103,18 @@ func is_playing() -> bool:
 
 
 func time_in_state() -> float:
-	return (Time.get_ticks_msec() - state_since_ms) / 1000.0
+	return state_time
 
 
 func _process(delta: float) -> void:
+	state_time += delta
 	if state != State.PLAYING:
 		return
 	play_time += delta
 	# 브라우저에서는 Esc를 누르면 마우스 잠금이 풀린다. 그러면 일시정지로 바꾼다.
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and time_in_state() > 0.5:
+	# (화면 없는 헤드리스 실행에는 마우스가 없으니 건너뜀)
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and state_time > 0.5 \
+			and DisplayServer.get_name() != "headless":
 		set_state(State.PAUSED)
 
 

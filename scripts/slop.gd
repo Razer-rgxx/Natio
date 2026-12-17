@@ -96,6 +96,10 @@ func _ready() -> void:
 	overlay = Fx.overlay_mat()
 	for m in tint_meshes:
 		m.material_overlay = overlay
+	# 넓적한 카드/포스터 그림자는 바닥에 검은 구멍처럼 보여서 끈다
+	if kind != "hand" and kind != "bullet":
+		for g in body.find_children("*", "GeometryInstance3D", true, false):
+			(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var col := CollisionShape3D.new()
 	var sh := SphereShape3D.new()

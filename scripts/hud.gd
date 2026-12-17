@@ -144,8 +144,8 @@ func _build_hud() -> void:
 	bl.anchor_bottom = 1.0
 	bl.offset_left = 20
 	bl.offset_right = 360
-	bl.offset_top = -170
-	bl.offset_bottom = -44
+	bl.offset_top = -196
+	bl.offset_bottom = -52
 	bl.alignment = BoxContainer.ALIGNMENT_END
 	bl.add_theme_constant_override("separation", 6)
 	hud_group.add_child(bl)

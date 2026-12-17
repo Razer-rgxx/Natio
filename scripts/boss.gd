@@ -6,8 +6,9 @@ const Fx := preload("res://scripts/fx.gd")
 const Slop := preload("res://scripts/slop.gd")
 const SlopData := preload("res://scripts/slop_data.gd")
 
-const HOME := Vector3(0, 7.5, -25)
-const HALF_EXTENTS := Vector3(5.5, 4.0, 0.8)
+const HOME := Vector3(0, 9.5, -27)
+const SCALE := 1.6  # 거대 보스 느낌. 모델 크기는 그대로 두고 통째로 키운다
+const HALF_EXTENTS := Vector3(5.5, 4.0, 0.8) * SCALE
 const MAX_OBVIOUS := 10
 
 const LINE_GREET := "무엇이든 물어보세요! ...아, 슬롭이요? 물론이죠!"
@@ -95,6 +96,7 @@ func _ready() -> void:
 	col.shape = sh
 	add_child(col)
 	visual = Node3D.new()
+	visual.scale = Vector3.ONE * SCALE
 	add_child(visual)
 	_build_visual()
 	global_position = HOME
@@ -290,7 +292,7 @@ func core_position() -> Vector3:
 
 
 func mouth_position() -> Vector3:
-	return global_position + Vector3(0, -1.3, 1.2)
+	return global_position + Vector3(0, -1.3, 1.2) * SCALE
 
 
 ## 점 p가 보스 몸통에서 r 이내인지 (폭발 판정용)

@@ -34,8 +34,8 @@ var player = null
 
 var hand_l: Node3D
 var hand_r: Node3D
-var hand_r_base := Vector3(0.3, -0.3, -0.55)
-var hand_l_base := Vector3(-0.3, -0.3, -0.55)
+var hand_r_base := Vector3(0.27, -0.25, -0.55)
+var hand_l_base := Vector3(-0.27, -0.25, -0.55)
 var orb: MeshInstance3D
 var orb_mat: StandardMaterial3D
 var shield_root: Node3D
@@ -69,12 +69,12 @@ func _build_hands() -> void:
 	hand_l.position = hand_l_base
 	add_child(hand_l)
 	for h in [hand_r, hand_l]:
-		var sleeve := Fx.mesh(h, Fx.cylinder(0.07, 0.35), robe, Vector3(0, -0.05, 0.18))
+		var sleeve := Fx.mesh(h, Fx.cylinder(0.04, 0.16), robe, Vector3(0, -0.02, 0.09))
 		sleeve.rotation.x = PI * 0.5
-		var palm := Fx.mesh(h, Fx.sphere(0.075), skin)
-		palm.scale = Vector3(1.0, 0.8, 1.3)
+		var palm := Fx.mesh(h, Fx.sphere(0.042), skin)
+		palm.scale = Vector3(1.0, 0.75, 1.2)
 	orb_mat = Fx.mat(COLOR_FIRE, 5.0, true)
-	orb = Fx.mesh(hand_r, Fx.sphere(1.0), orb_mat, Vector3(0, 0.05, -0.12))
+	orb = Fx.mesh(hand_r, Fx.sphere(1.0), orb_mat, Vector3(0, 0.03, -0.08))
 	orb.scale = Vector3.ZERO
 
 
@@ -82,11 +82,11 @@ func _build_shield() -> void:
 	shield_root = Node3D.new()
 	shield_root.position = Vector3(0, -0.1, -1.3)
 	add_child(shield_root)
-	shield_mat = Fx.mat(COLOR_SHIELD, 1.5, true, 0.25)
+	shield_mat = Fx.mat(COLOR_SHIELD, 1.5, true, 0.12)
 	shield_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var disc := Fx.mesh(shield_root, Fx.cylinder(1.1, 0.02), shield_mat)
+	var disc := Fx.mesh(shield_root, Fx.cylinder(0.75, 0.02), shield_mat)
 	disc.rotation.x = PI * 0.5
-	var rim := Fx.mesh(shield_root, Fx.torus(1.05, 1.15), Fx.mat(COLOR_SHIELD, 3.0, true, 0.8))
+	var rim := Fx.mesh(shield_root, Fx.torus(0.72, 0.78), Fx.mat(COLOR_SHIELD, 3.0, true, 0.7))
 	rim.rotation.x = PI * 0.5
 	shield_root.scale = Vector3.ZERO
 	shield_root.visible = false
@@ -306,7 +306,7 @@ func _update_visuals(delta: float) -> void:
 	# 충전 구슬
 	var orb_target := 0.0
 	if charging:
-		orb_target = 0.05 + charge * 0.13 + sin(t * 30.0) * 0.006
+		orb_target = 0.025 + charge * 0.05 + sin(t * 30.0) * 0.003
 	orb.scale = orb.scale.lerp(Vector3.ONE * orb_target, k)
 	orb_mat.emission_energy_multiplier = 3.0 + charge * 6.0
 	# 방어막
@@ -315,7 +315,7 @@ func _update_visuals(delta: float) -> void:
 	shield_root.scale = Vector3.ONE * sc
 	shield_root.visible = sc > 0.02
 	var perfect := shield_on and shield_time <= PERFECT_WINDOW
-	shield_mat.albedo_color.a = 0.45 if perfect else 0.22
+	shield_mat.albedo_color.a = 0.3 if perfect else 0.12
 	# 손: 시전 반동 + 숨쉬기
 	var bob := sin(t * 2.0) * 0.008
 	hand_r.position = hand_r_base + Vector3(0, bob, cast_anim * 0.08)
