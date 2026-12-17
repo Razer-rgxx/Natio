@@ -61,10 +61,9 @@ func _physics_process(delta: float) -> void:
 	var player = Game.player
 	if player != null and Game.is_playing():
 		# 염력으로 들고 있는 슬롭에 맞으면 막힌다
-		var held = player.caster.held
-		if held != null and is_instance_valid(held) and not held.dead \
-				and held.global_position.distance_to(global_position) < held.radius * 0.8 + radius:
+		if player.caster.blocks(global_position, radius):
 			Fx.burst_at(Game.world, global_position, Color(0.8, 0.7, 1.0), 8, 4.0)
+			Sfx.play("pop", -6.0, 1.2, global_position)
 			_pop(false)
 			return
 		var res: int = player.caster.shield_check(global_position)
@@ -72,7 +71,7 @@ func _physics_process(delta: float) -> void:
 			reflect(res == 2)
 			return
 		if global_position.distance_to(player.chest_position()) < radius + 0.45:
-			player.take_hit("말풍선 탄에 맞았다! 하트 -1")
+			player.take_hit("말풍선 탄에 맞았다!", Game.SPAM_BULLET)
 			_pop(false)
 			return
 	if age > LIFETIME or global_position.y < -0.5:
@@ -91,7 +90,7 @@ func _tick_reflected(delta: float) -> void:
 		if perfect:
 			dmg *= 2.0 * (2.0 if Game.up("shield") > 0 else 1.0)
 		boss.take_damage(dmg, "reflect")
-		_pop(true)
+		_pop(false)
 		return
 	global_position += to / d * REFLECT_SPEED * delta
 	visual.rotation.z += delta * 15.0
@@ -109,6 +108,7 @@ func reflect(is_perfect: bool) -> void:
 	else:
 		Fx.float_text(Game.world, global_position, "반사!", Color(0.6, 0.8, 1.0), 44)
 	Fx.burst_at(Game.world, global_position, Color(0.5, 0.8, 1.0), 10, 5.0)
+	Sfx.play("pop", -2.0 if is_perfect else -5.0, 1.5 if is_perfect else 1.2)
 	sprite.modulate = Color(0.6, 0.9, 1.6)
 	if Game.player != null:
 		Game.player.add_shake(0.15)
@@ -141,7 +141,7 @@ func _pop(scored: bool) -> void:
 	dead = true
 	Fx.shatter(Game.world, global_position, Color(0.95, 0.95, 1.0), 0.3)
 	if scored:
-		var gained := Game.register_kill(category)
-		if gained > 0:
-			Fx.float_text(Game.world, global_position, "+%d" % gained, Color(1, 1, 1), 36)
+		var gained := Game.on_bullet_popped()
+		Sfx.play("pop", -8.0, 1.0, global_position)
+		Fx.float_text(Game.world, global_position, "+%d" % gained, Color(1, 1, 1), 36)
 	queue_free()

@@ -3,10 +3,12 @@ extends Node3D
 ##
 ## 입력은 두 가지이고, 둘 다 아래 "시전 함수"를 부른다.
 ##   키보드/마우스: 좌클릭 톡 = 번개, 꾹 눌렀다 떼기 = 불덩이 / 우클릭(F) 누르고 있기 = 방어막
-##                  E 누르고 있기 = 염력으로 잡기, 떼면 던지기 / Q = AI 판별 / R = Regenerate
+##                  E 누르고 있기 = 염력으로 한 무더기 잡기, 떼면 던지기
+##                  사진을 들고 우클릭 = 보관함으로 보내기 / Q = AI 판별 / R = Regenerate
 ##   손동작(웹캠, Hand 오토로드):
-##                  검지 세우기 = 번개 연사 / 주먹 = 겨눈 곳에 슬롭이 있으면 잡기, 없으면 불덩이 충전
-##                  주먹을 펴면 = 던지기·발사 / 손바닥 = 방어막 / 브이 = AI 판별 / 엄지 아래 = Regenerate
+##                  검지 세우기 = 번개 연사 / 주먹 = 불덩이 모으기, 펴면 발사
+##                  락앤롤(엄지·검지·새끼) = 염력으로 잡기, 풀면 던지기, 사진을 들고 엄지 위 = 보관함
+##                  손바닥 = 방어막 / 브이 = AI 판별 / 엄지 아래 = Regenerate
 ##                  손 위치가 곧 조준점 (player.gd의 aim_forward 참고)
 
 const Fx := preload("res://scripts/fx.gd")
@@ -19,7 +21,7 @@ const LIGHTNING_CD := 0.22
 const LIGHTNING_DAMAGE := 1.0
 const LIGHTNING_RANGE := 70.0
 const LIGHTNING_PUSH := 5.0
-const CHAIN_RANGE := 7.0
+const CHAIN_RANGE := 4.0
 const AIM_ASSIST := 0.05         # 조준 보정 (거리 1m당 허용 오차 m)
 const FIRE_MIN_COST := 12.0
 const FIRE_MAX_COST := 32.0
@@ -34,9 +36,13 @@ const AUTO_REVEAL_EVERY := 8.0
 const GRAB_COST := 10.0
 const GRAB_RANGE := 25.0
 const GRAB_ASSIST := 0.1
+const CLUMP_BASE := 6            # 염력으로 한 번에 집는 밈 슬롭 수
+const CLUMP_PER_LEVEL := 4
+const CLUMP_RADIUS := 2.6        # 겨눈 슬롭 둘레 이 거리 안에서 같이 집는다
 const HOLD_DIST := 3.8
 const THROW_SPEED := 30.0
 const MAX_HOLD := 8.0
+const PHOTO_DECIDE := 0.4        # 락앤롤을 푼 뒤 이 시간 안에 엄지 위가 되면 던지지 않고 보관
 
 const COLOR_LIGHTNING := Color(0.55, 0.85, 1.0)
 const COLOR_FIRE := Color(1.0, 0.45, 0.1)
@@ -70,17 +76,19 @@ var fizzle_cd := 0.0
 var auto_reveal_t := 0.0
 var t := 0.0
 
-## 염력
-var held = null
+## 염력 (여러 장을 한꺼번에 든다)
+var held: Array = []
 var hold_time := 0.0
 var hold_by_hand := false
 var grab_candidate = null
+var shield_blocked := false      # 사진 보관에 우클릭을 쓴 뒤, 버튼을 뗄 때까지 방어막을 안 켠다
 
 ## 손동작
 var hand_prev := "None"
 var hand_charging := false
 var hand_charge_t := 0.0
 var hand_shield := false
+var photo_decide := 0.0
 
 
 func _ready() -> void:
@@ -133,23 +141,26 @@ func _process(delta: float) -> void:
 	reveal_cd = maxf(0.0, reveal_cd - delta)
 	fizzle_cd = maxf(0.0, fizzle_cd - delta)
 	cast_anim = maxf(0.0, cast_anim - delta * 6.0)
+	_prune_held()
 
 	# 시작 클릭이 그대로 번개로 나가지 않게 0.25초 무시
 	var active := Game.is_playing() and Game.time_in_state() > 0.25
 	if not active:
 		_cancel_charge()
 		set_shield(false)
-		if Game.state == Game.State.RESULT and held != null:
+		if Game.state == Game.State.RESULT and not held.is_empty():
 			_drop_held()
 		_update_visuals(delta)
 		return
 
-	grab_candidate = _find_grab_target() if held == null else null
+	grab_candidate = _find_grab_target() if held.is_empty() else null
 	_mouse_controls(delta)
 	_hand_controls(delta)
 
 	# 방어막: 우클릭(F) 또는 손바닥
-	var want_shield := Input.is_action_pressed("shield") or hand_shield
+	if not Input.is_action_pressed("shield"):
+		shield_blocked = false
+	var want_shield := (Input.is_action_pressed("shield") and not shield_blocked) or hand_shield
 	if want_shield and (shield_on or Game.mana >= SHIELD_MIN_MANA):
 		set_shield(true)
 		shield_time += delta
@@ -164,7 +175,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("ultimate"):
 		cast_regenerate()
 
-	if held != null:
+	if not held.is_empty():
 		_update_held(delta)
 
 	if Game.up("auto_reveal") > 0:
@@ -174,7 +185,7 @@ func _process(delta: float) -> void:
 			_reveal_pulse(false)
 
 	# 마나는 방어막/충전/염력 중이 아닐 때만 찬다
-	if not shield_on and not charging and held == null:
+	if not shield_on and not charging and held.is_empty():
 		Game.mana = minf(Game.MAX_MANA, Game.mana + Game.mana_regen() * delta)
 
 	_update_visuals(delta)
@@ -199,40 +210,62 @@ func _mouse_controls(delta: float) -> void:
 				cast_lightning()
 			_cancel_charge()
 	# E 누르고 있기: 염력 / 떼면 던지기
-	if Input.is_action_just_pressed("grab") and held == null:
+	if Input.is_action_just_pressed("grab") and held.is_empty():
 		if grab_candidate != null:
 			grab(grab_candidate)
 		else:
 			_fizzle("잡을 슬롭이 없어요 (조준점을 슬롭에 맞추세요)")
-	if Input.is_action_just_released("grab") and held != null and not hold_by_hand:
+	if Input.is_action_just_released("grab") and not held.is_empty() and not hold_by_hand:
 		throw_held()
+	# 사진을 들고 우클릭: 보관함으로
+	if Input.is_action_just_pressed("shield") and holding_photo():
+		archive_held()
+		shield_blocked = true
 
 
 func _hand_controls(delta: float) -> void:
 	var g: String = Hand.gesture if Hand.is_active() else "None"
 	if g != hand_prev:
-		# 주먹을 풀면: 들고 있던 걸 던지거나 모아 둔 불덩이를 쏜다
-		if hand_prev == "Closed_Fist":
-			if held != null and hold_by_hand:
+		# 주먹을 펴면 모아 둔 불덩이를 쏜다
+		if hand_prev == "Closed_Fist" and hand_charging:
+			release_fireball(charge)
+			_cancel_charge()
+		# 락앤롤을 풀면 던진다. 사진이면 잠깐 기다려서 엄지 위가 되면 보관함으로
+		if hand_prev == "ILoveYou" and hold_by_hand and not held.is_empty():
+			if g == "Thumb_Up" and holding_photo():
+				archive_held()
+			elif holding_photo():
+				photo_decide = PHOTO_DECIDE
+			else:
 				throw_held()
-			elif hand_charging:
-				release_fireball(charge)
-				_cancel_charge()
 		match g:
 			"Closed_Fist":
-				if held == null and grab_candidate != null:
-					if grab(grab_candidate):
-						hold_by_hand = true
-				elif held == null and Game.mana >= FIRE_MIN_COST:
+				if held.is_empty() and Game.mana >= FIRE_MIN_COST:
 					hand_charging = true
 					charging = true
 					hand_charge_t = 0.0
 					charge = 0.0
+				elif held.is_empty():
+					_fizzle("마나 부족!")
+			"ILoveYou":
+				if held.is_empty():
+					if grab_candidate != null:
+						if grab(grab_candidate):
+							hold_by_hand = true
+					else:
+						_fizzle("잡을 슬롭이 없어요 (손을 슬롭 쪽으로)")
+			"Thumb_Up":
+				if photo_decide > 0.0 and holding_photo():
+					archive_held()
 			"Victory":
 				cast_reveal()
 			"Thumb_Down":
 				cast_regenerate()
 		hand_prev = g
+	if photo_decide > 0.0:
+		photo_decide -= delta
+		if photo_decide <= 0.0 and hold_by_hand and not held.is_empty():
+			throw_held()
 	if g == "Pointing_Up" and lightning_cd <= 0.0 and Game.mana >= LIGHTNING_COST:
 		cast_lightning()
 	if hand_charging:
@@ -287,8 +320,9 @@ func cast_lightning() -> void:
 					col.take_damage(LIGHTNING_DAMAGE, "lightning")
 	Fx.bolt(Game.world, hand_r.global_position + _hand_forward() * 0.1, hit_pos, COLOR_LIGHTNING)
 	Fx.burst_at(Game.world, hit_pos, COLOR_LIGHTNING, 8, 4.0)
-	# 번개 연쇄 업그레이드: 맞은 곳에서 가까운 슬롭으로 튄다
-	var chains := 2 * Game.up("chain")
+	Sfx.play("zap", -5.0)
+	# 번개 연쇄: 맞은 곳에서 가까운 슬롭으로 튄다 (기본 1번, 업그레이드마다 +2)
+	var chains := 1 + 2 * Game.up("chain") if target != null else 0
 	var done: Array = [target]
 	var last := hit_pos
 	for i in chains:
@@ -326,6 +360,7 @@ func release_fireball(c: float) -> void:
 	var fb = Fireball.new()
 	fb.setup(start, dir.normalized(), c, _exclude())
 	Game.world.add_child(fb)
+	Sfx.play("whoosh", -6.0, lerpf(1.2, 0.8, c))
 
 
 func set_shield(on: bool) -> void:
@@ -344,6 +379,7 @@ func cast_reveal() -> void:
 	Game.mana -= REVEAL_COST
 	reveal_cd = REVEAL_CD
 	cast_anim = 1.0
+	Sfx.play("ping")
 	_reveal_pulse(true)
 
 
@@ -356,9 +392,9 @@ func _reveal_pulse(loud: bool) -> void:
 			if s.reveal(REVEAL_DURATION):
 				found += 1
 	if found > 0:
-		Game.popup.emit("AI 판별: 위장 슬롭 %d개 발견!" % found, COLOR_REVEAL)
+		Game.popup.emit("AI 판별: 가짜 사진 %d장 발견! (빨강 = AI, 금색 = 사람)" % found, COLOR_REVEAL)
 	elif loud:
-		Game.popup.emit("AI 판별: 지금은 위장 슬롭 없음", Color(0.85, 0.85, 0.85))
+		Game.popup.emit("AI 판별: 지금은 가짜 사진 없음", Color(0.85, 0.85, 0.85))
 
 
 func cast_regenerate() -> void:
@@ -372,45 +408,114 @@ func cast_regenerate() -> void:
 	Game.boss.receive_regenerate()
 
 
-## 염력으로 붙잡기
+## 염력으로 붙잡기. 밈 슬롭이면 둘레의 밈 슬롭까지 한 무더기, 사진이면 한 장만.
 func grab(target) -> bool:
-	if held != null or target == null or not is_instance_valid(target):
+	if not held.is_empty() or target == null or not is_instance_valid(target):
 		return false
 	if Game.mana < GRAB_COST:
 		_fizzle("마나 부족!")
 		return false
-	if not target.grab():
+	if not target.is_grabbable():
 		return false
+	var pick: Array = [target]
+	if not target.is_photo():
+		var limit := CLUMP_BASE + CLUMP_PER_LEVEL * Game.up("clump")
+		var near: Array = []
+		for s in get_tree().get_nodes_in_group("slop_body"):
+			if s == target or not s.is_grabbable() or s.is_photo():
+				continue
+			var d: float = s.global_position.distance_to(target.global_position)
+			if d < CLUMP_RADIUS:
+				near.append([d, s])
+		near.sort_custom(func(a, b): return a[0] < b[0])
+		for e in near:
+			if pick.size() >= limit:
+				break
+			pick.append(e[1])
+	for s in pick:
+		if s.grab():
+			held.append(s)
+	if held.is_empty():
+		return false
+	_assign_offsets()
 	Game.mana -= GRAB_COST
-	held = target
 	hold_time = 0.0
 	hold_by_hand = false
 	cast_anim = 1.0
 	Fx.burst_at(Game.world, target.global_position, COLOR_GRAB, 10, 3.0)
+	Sfx.play("grab", -4.0, 1.0 + 0.04 * held.size())
 	return true
 
 
-## 들고 있는 슬롭을 조준점으로 던진다
+## 무더기 모양: 구 표면에 고르게 퍼뜨린다 (피보나치 구)
+func _assign_offsets() -> void:
+	var n := held.size()
+	if n == 1:
+		held[0].hold_offset = Vector3.ZERO
+		return
+	var r := 0.35 + 0.14 * sqrt(float(n))
+	for i in n:
+		var y := 1.0 - 2.0 * (float(i) + 0.5) / float(n)
+		var rad := sqrt(maxf(0.0, 1.0 - y * y))
+		var ang := float(i) * 2.39996
+		held[i].hold_offset = Vector3(cos(ang) * rad, y, sin(ang) * rad) * r
+
+
+func holding_photo() -> bool:
+	for s in held:
+		if is_instance_valid(s) and not s.dead and s.is_photo():
+			return true
+	return false
+
+
+## 들고 있는 슬롭을 조준점으로 던진다 (무더기면 살짝 흩어지며)
 func throw_held() -> void:
-	if held == null:
+	if held.is_empty():
 		return
-	var h = held
-	held = null
+	var pieces := held.duplicate()
+	held.clear()
 	hold_by_hand = false
-	if not is_instance_valid(h) or not h.is_held():
-		return
+	photo_decide = 0.0
 	var origin: Vector3 = player.aim_origin()
 	var fwd: Vector3 = player.aim_forward()
 	var aim_point := origin + fwd * 60.0
-	var skip: Array[RID] = [h.get_rid()]
+	var skip: Array[RID] = []
+	for s in pieces:
+		if is_instance_valid(s):
+			skip.append(s.get_rid())
 	var hit := _raycast(origin, aim_point, skip)
-	if not hit.is_empty() and origin.distance_to(hit["position"]) > HOLD_DIST + 1.0:
+	if not hit.is_empty() and origin.distance_to(hit["position"]) > HOLD_DIST + 1.5:
 		aim_point = hit["position"]
-	var dir: Vector3 = (aim_point - h.global_position).normalized()
 	var lvl := Game.up("throw")
-	h.throw(dir, THROW_SPEED * (1.0 + 0.25 * lvl), 1.0 + 0.5 * lvl)
+	var spread := 0.25 * sqrt(float(pieces.size()))
+	for s in pieces:
+		if not is_instance_valid(s) or not s.is_held():
+			continue
+		var p: Vector3 = aim_point + Vector3(randf_range(-1, 1), randf_range(-0.6, 0.6), randf_range(-1, 1)) * spread
+		var dir: Vector3 = (p - s.global_position).normalized()
+		s.throw(dir, THROW_SPEED * (1.0 + 0.25 * lvl) * randf_range(0.95, 1.05), 1.0 + 0.5 * lvl)
 	cast_anim = 1.0
-	player.add_shake(0.15)
+	player.add_shake(0.1 + 0.02 * pieces.size())
+	Sfx.play("whoosh", -3.0, 1.1)
+
+
+## 들고 있는 사진을 보관함(갤러리 벽)으로 보낸다. 무더기에 섞인 밈은 그냥 놓는다.
+func archive_held() -> void:
+	if held.is_empty():
+		return
+	var pieces := held.duplicate()
+	held.clear()
+	hold_by_hand = false
+	photo_decide = 0.0
+	for s in pieces:
+		if not is_instance_valid(s) or s.dead:
+			continue
+		if s.is_photo() and Game.world != null and Game.world.has_method("gallery_slot"):
+			s.archive(Game.world.gallery_slot())
+		else:
+			s.release()
+	cast_anim = 1.0
+	Sfx.play("whoosh", -4.0, 1.5)
 
 
 ## 방어막 판정. 0 = 못 막음, 1 = 반사, 2 = 퍼펙트 반사
@@ -432,22 +537,46 @@ func shield_check(pos: Vector3) -> int:
 
 # --- 내부 ---
 
-func _update_held(delta: float) -> void:
-	if not is_instance_valid(held) or not held.is_held():
-		held = null
+func _prune_held() -> void:
+	var changed := false
+	for i in range(held.size() - 1, -1, -1):
+		var s = held[i]
+		if not is_instance_valid(s) or not s.is_held():
+			held.remove_at(i)
+			changed = true
+	if changed and held.is_empty():
 		hold_by_hand = false
-		return
+
+
+func _update_held(delta: float) -> void:
 	hold_time += delta
-	held.hold_point = player.aim_origin() + player.aim_forward() * HOLD_DIST + Vector3(0, -0.5, 0)
+	var n := held.size()
+	var dist := HOLD_DIST + 0.25 * sqrt(float(n))
+	var point: Vector3 = player.aim_origin() + player.aim_forward() * dist + Vector3(0, -0.6, 0)
+	for s in held:
+		s.hold_point = point
 	if hold_time > MAX_HOLD:
-		throw_held()
+		if holding_photo():
+			_drop_held()
+		else:
+			throw_held()
 
 
 func _drop_held() -> void:
-	if held != null and is_instance_valid(held):
-		held.release()
-	held = null
+	for s in held:
+		if is_instance_valid(s):
+			s.release()
+	held.clear()
 	hold_by_hand = false
+	photo_decide = 0.0
+
+
+## 들고 있는 슬롭이 방패가 된다: pos에서 r 안에 들고 있는 슬롭이 있으면 true
+func blocks(pos: Vector3, r: float) -> bool:
+	for s in held:
+		if is_instance_valid(s) and not s.dead and s.global_position.distance_to(pos) < s.radius * 0.55 + r:
+			return true
+	return false
 
 
 func _fizzle(msg: String) -> void:
@@ -463,8 +592,9 @@ func _hand_forward() -> Vector3:
 
 func _exclude() -> Array[RID]:
 	var out: Array[RID] = []
-	if held != null and is_instance_valid(held):
-		out.append(held.get_rid())
+	for s in held:
+		if is_instance_valid(s):
+			out.append(s.get_rid())
 	return out
 
 
@@ -473,7 +603,7 @@ func _aim_assist_target(origin: Vector3, fwd: Vector3):
 	var best = null
 	var best_along := INF
 	for s in get_tree().get_nodes_in_group("slop"):
-		if not is_instance_valid(s) or s.dead or s == held:
+		if not is_instance_valid(s) or s.dead or held.has(s):
 			continue
 		var to: Vector3 = s.global_position - origin
 		var along := to.dot(fwd)
@@ -516,7 +646,7 @@ func _nearest_slop(pos: Vector3, max_dist: float, skip: Array):
 	var best = null
 	var best_d := max_dist
 	for s in get_tree().get_nodes_in_group("slop"):
-		if not is_instance_valid(s) or s.dead or skip.has(s) or s == held:
+		if not is_instance_valid(s) or s.dead or skip.has(s) or held.has(s):
 			continue
 		var d: float = s.global_position.distance_to(pos)
 		if d < best_d:
@@ -562,14 +692,18 @@ func _update_visuals(delta: float) -> void:
 	hand_r.position = hand_r.position.lerp(hand_r_base + lean + Vector3(0, bob, cast_anim * 0.08), k)
 	hand_r.rotation.x = cast_anim * 0.5 + charge * 0.3
 	var l_off: Vector3 = Vector3(0.12, 0.08, -0.1) if shield_on else Vector3.ZERO
-	if held != null:
+	if not held.is_empty():
 		l_off = Vector3(0.1, 0.12, -0.12)
 	hand_l.position = hand_l.position.lerp(hand_l_base + l_off + lean + Vector3(0, -bob, 0), k)
 	# 염력 줄
-	tether.visible = held != null and is_instance_valid(held)
+	tether.visible = not held.is_empty() and is_instance_valid(held[0])
 	if tether.visible:
 		var a := hand_l.global_position
-		var b: Vector3 = held.global_position
+		var b := Vector3.ZERO
+		for h in held:
+			if is_instance_valid(h):
+				b += h.global_position
+		b /= float(held.size())
 		var d := a.distance_to(b)
 		var dir := (b - a) / maxf(d, 0.001)
 		var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT

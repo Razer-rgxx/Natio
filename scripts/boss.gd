@@ -1,11 +1,16 @@
 extends Area3D
-## 보스 "찻지피티". 거대한 챗봇 창 모양. 슬롭을 뱉고, 말풍선 탄막을 쏘고, 쉴 새 없이 떠든다.
+## 보스 "찻지피티". 거대한 챗봇 창 모양. 입에서 슬롭을 폭포처럼 쏟아붓고, 쉴 새 없이 떠든다.
+##
+## 공격:
+##   쏟아붓기  바닥의 분홍 원을 향해 밈 슬롭을 줄줄이 쏟는다. 원은 천천히 돌아다니고 가끔 플레이어 쪽으로 온다.
+##   사진      가끔 사진을 섞어 던진다. 절반은 사람이 만든 진짜, 절반은 AI가 만든 가짜 (설명은 똑같다)
+##   덤프      하늘에서 슬롭 한 무더기를 떨어뜨린다 (바닥의 빨간 원 = 떨어질 곳)
+##   말풍선 탄 플레이어를 향해 부채꼴로
+##   3 Pro부터 환각 레이저(점프나 대시로 피함), 4 Ultra부터 토큰 폭주
 ##
 ## 버전업: 찻지피티 1 → 2 Turbo → 3 Pro → 4 Ultra Omni Max.
-##   한 버전을 쓰러뜨리면 "업데이트 중..." 뒤에 프롬프트 카드(업그레이드)를 고르고 다음 버전과 싸운다.
-##   3 Pro부터 환각 레이저(바닥을 쓸고 지나가는 레이저, 점프나 대시로 피함),
-##   4 Ultra부터 토큰 폭주(하늘에서 슬롭이 쏟아짐, 바닥의 빨간 원을 피함).
-## 각 버전마다 체력 50% 아래로 내려가면 "I apologize for the confusion"과 함께 2페이즈.
+##   한 버전을 쓰러뜨리면 경기장의 슬롭이 전부 찢겨 나가고, 프롬프트 카드(업그레이드)를 고른 뒤 다음 버전과 싸운다.
+## 각 버전마다 체력 50% 아래로 내려가면 "I apologize for the confusion"과 함께 2페이즈 (더 많이 쏟는다).
 
 const Fx := preload("res://scripts/fx.gd")
 const Slop := preload("res://scripts/slop.gd")
@@ -16,25 +21,39 @@ const HOME := Vector3(0, 9.5, -27)
 const SCALE := 1.6  # 거대 보스 느낌. 모델 크기는 그대로 두고 통째로 키운다
 const HALF_EXTENTS := Vector3(5.5, 4.0, 0.8) * SCALE
 
-## 버전별 설정. spit/volley/special = 다음 공격까지 걸리는 시간 범위(초)
+## 버전별 설정
+##   pour = 초당 쏟는 슬롭 수(평균), photo = 사진 간격(초), dump = 덤프 간격(초)과 장수
+##   volley = 말풍선 탄 간격 범위(초)
 const VERSIONS := [
-	{"hp": 50.0, "spit": Vector2(2.2, 3.0), "volley": Vector2(3.6, 4.6), "fan": 5, "speed": 11.0,
-		"stream": false, "laser": false, "rain": false, "max_obvious": 6,
+	{"hp": 70.0, "pour": 2.4, "photo": 7.0, "dump_every": 17.0, "dump": 14,
+		"volley": Vector2(6.0, 8.0), "fan": 5, "speed": 11.0, "laser": false, "rain": false,
 		"rim": Color(0.6, 0.35, 1.0), "panel": Color(0.14, 0.14, 0.18),
-		"greet": "무엇이든 물어보세요! ...아, 슬롭이요? 물론이죠!"},
-	{"hp": 80.0, "spit": Vector2(1.8, 2.5), "volley": Vector2(3.0, 4.0), "fan": 7, "speed": 12.5,
-		"stream": true, "laser": false, "rain": false, "max_obvious": 8,
+		"greet": "무엇이든 물어보세요! ...아, 슬롭이요? 물론이죠! 잔뜩 드릴게요!"},
+	{"hp": 100.0, "pour": 3.6, "photo": 6.5, "dump_every": 14.0, "dump": 20,
+		"volley": Vector2(5.0, 7.0), "fan": 7, "speed": 12.5, "laser": false, "rain": false,
 		"rim": Color(0.25, 0.75, 1.0), "panel": Color(0.1, 0.15, 0.2),
 		"greet": "찻지피티 2 Turbo입니다! 더 빠르게, 더 많이 생성합니다!"},
-	{"hp": 110.0, "spit": Vector2(1.6, 2.2), "volley": Vector2(2.8, 3.6), "fan": 7, "speed": 13.0,
-		"stream": true, "laser": true, "rain": false, "max_obvious": 9,
+	{"hp": 130.0, "pour": 4.6, "photo": 6.0, "dump_every": 13.0, "dump": 24,
+		"volley": Vector2(5.0, 6.5), "fan": 7, "speed": 13.0, "laser": true, "rain": false,
 		"rim": Color(1.0, 0.75, 0.25), "panel": Color(0.18, 0.15, 0.1),
 		"greet": "찻지피티 3 Pro. 이제 사실 확인 없이 바로 답합니다."},
-	{"hp": 150.0, "spit": Vector2(1.3, 1.9), "volley": Vector2(2.4, 3.2), "fan": 9, "speed": 14.0,
-		"stream": true, "laser": true, "rain": true, "max_obvious": 11,
+	{"hp": 170.0, "pour": 5.6, "photo": 5.5, "dump_every": 12.0, "dump": 30,
+		"volley": Vector2(4.5, 6.0), "fan": 9, "speed": 14.0, "laser": true, "rain": true,
 		"rim": Color(1.0, 0.35, 0.6), "panel": Color(0.2, 0.08, 0.14),
 		"greet": "찻지피티 4 Ultra Omni Max! 토큰 제한이 해제되었습니다!!"},
 ]
+
+const POUR_FLIGHT := 1.8      # 입에서 바닥까지 날아가는 시간(초). 길수록 높은 포물선
+const POUR_SPREAD := 1.6      # 쏟는 곳 둘레로 흩어지는 반지름(m)
+const POUR_ON := Vector2(4.5, 6.5)
+const POUR_OFF := Vector2(1.8, 2.8)
+const TARGET_SPEED := 1.6     # 쏟는 곳이 움직이는 속도(m/s)
+const TARGET_RANGE := 14.0
+const MAX_PIECES := 320       # 경기장 슬롭이 이보다 많으면 잠깐 쉰다 (성능 보호)
+const MAX_PHOTOS := 8
+const DUMP_WARN := 1.2
+const DUMP_FALL := 0.7          # 무더기가 떨어지기 시작해서 플레이어 높이까지 오는 시간
+const DUMP_RADIUS := 2.8
 
 const LINE_PHASE2 := "I apologize for the confusion. 혼란을 드려 죄송합니다!"
 const LINE_UPDATE := "업데이트가 필요합니다... 잠시만요!"
@@ -75,6 +94,14 @@ const LINES_HUMAN := [
 	"고마워요! 이제 제 슬롭이 더 잘 보이겠네요.",
 ]
 
+const LINES_FAKE_OK := [
+	"감쪽같았죠? 제가 만든 거예요 :)",
+	"보관함에 잘 넣어 주셨네요. 감사합니다!",
+	"사람 작품이랑 구분이 안 되죠? 훗.",
+]
+
+const LINE_DUMP := "대용량 답변을 한 번에 드릴게요!"
+
 const LINES_ABSORB := [
 	"학습 데이터 확보 완료 :)",
 	"맛있는 데이터네요. 냠.",
@@ -87,17 +114,35 @@ const LASER_SWEEP := 2.4
 const LASER_HALF_WIDTH := 0.55
 
 var cfg: Dictionary = VERSIONS[0]
-var max_hp := 50.0
-var hp := 50.0
+var max_hp := 70.0
+var hp := 70.0
 var phase := 1
 var dead := false
 var updating := false
 var t := 0.0
 var sway_phase := 0.0
-var spit_timer := 2.0
-var volley_timer := 3.5
-var special_timer := 7.0
+var volley_timer := 5.0
+var special_timer := 9.0
 var special_flip := false
+var pouring := false
+var pour_timer := 1.0         # 쏟기/쉬기가 바뀌기까지 남은 시간
+var pour_acc := 0.0
+var photo_timer := 3.0
+var dump_timer := 12.0
+var target := Vector3(0, 0, 4)
+var target_goal := Vector3(0, 0, 4)
+var goal_timer := 0.0
+var target_ring: MeshInstance3D
+var target_mat: StandardMaterial3D
+var stream: CPUParticles3D
+var dump_ring: MeshInstance3D
+var dump_mat: StandardMaterial3D
+var dump_at := Vector3.ZERO
+var dump_t := -1.0
+var dump_hit_t := -1.0
+var dump_warned := false
+var pour_count := 0
+var damage_by := {}             # 무엇으로 얼마나 맞았나 (밸런스 확인용)
 var speech_timer := 4.0
 var speech_fade := 0.0
 var hit_flash := 0.0
@@ -149,6 +194,7 @@ func _ready() -> void:
 	add_child(visual)
 	_build_visual()
 	_build_laser()
+	_build_rings()
 	global_position = HOME
 	start_version(Game.version)
 
@@ -202,7 +248,9 @@ func _build_visual() -> void:
 	arrow.pixel_size = 0.005
 
 	# 말풍선 (화면 하단 자막과 같이 표시)
+	# 말풍선 글자는 화면 아래 자막(HUD)과 겹쳐서 3D로는 숨겨 둔다
 	speech = Fx.label(visual, "", 96, Color(1, 1, 1), Vector3(0, 6.2, 1.0), true, 1400.0)
+	speech.visible = false
 	speech.pixel_size = 0.012
 	speech.outline_size = 24
 	speech.outline_modulate = Color(0.05, 0.0, 0.1, 1)
@@ -226,6 +274,51 @@ func _build_laser() -> void:
 	laser_beam = Fx.mesh(laser_root, Fx.box(Vector3(0.5, 0.5, 1.0)), laser_mat)
 
 
+## 바닥 표시: 쏟는 곳(분홍 고리), 덤프가 떨어질 곳(빨간 원)
+func _build_rings() -> void:
+	target_mat = Fx.mat(Color(1.0, 0.45, 0.8), 2.0, true, 0.55)
+	target_ring = Fx.mesh(self, Fx.torus(POUR_SPREAD - 0.12, POUR_SPREAD + 0.05), target_mat)
+	target_ring.top_level = true
+	target_ring.scale = Vector3(1, 0.05, 1)
+	target_ring.visible = false
+	dump_mat = Fx.mat(Color(1.0, 0.2, 0.15), 2.5, true, 0.35)
+	dump_ring = Fx.mesh(self, Fx.cylinder(DUMP_RADIUS, 0.04), dump_mat)
+	dump_ring.top_level = true
+	dump_ring.visible = false
+	# 입에서 쏟아지는 색종이 줄기 (진짜 슬롭 사이를 채워서 폭포처럼 보이게)
+	stream = CPUParticles3D.new()
+	stream.top_level = true
+	stream.amount = 140
+	stream.lifetime = POUR_FLIGHT
+	stream.local_coords = false
+	stream.emitting = false
+	var q := QuadMesh.new()
+	q.size = Vector2(0.32, 0.24)
+	stream.mesh = q
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	stream.material_override = m
+	stream.spread = 3.5
+	stream.gravity = Vector3(0, -ProjectSettings.get_setting("physics/3d/default_gravity", 9.8), 0)
+	stream.angle_min = -180.0
+	stream.angle_max = 180.0
+	stream.angular_velocity_min = -360.0
+	stream.angular_velocity_max = 360.0
+	stream.scale_amount_min = 0.6
+	stream.scale_amount_max = 1.6
+	stream.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	stream.emission_sphere_radius = 0.7
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+	ramp.colors = PackedColorArray([Color(0.95, 0.55, 0.36), Color(0.96, 0.95, 0.93), Color(0.95, 0.3, 0.2),
+		Color(0.95, 0.56, 0.66), Color(0.93, 0.72, 0.58), Color(1.0, 0.85, 0.4)])
+	stream.color_initial_ramp = ramp
+	add_child(stream)
+
+
 ## 버전 시작 (처음, 그리고 업그레이드를 고른 뒤 game.gd가 부른다)
 func start_version(v: int) -> void:
 	cfg = VERSIONS[clampi(v, 1, VERSIONS.size()) - 1]
@@ -236,9 +329,16 @@ func start_version(v: int) -> void:
 	updating = false
 	stagger = 1.0
 	stream_left = 0
-	spit_timer = 1.5
-	volley_timer = 3.0
-	special_timer = 6.0
+	volley_timer = 5.0
+	special_timer = 9.0
+	pouring = false
+	pour_timer = 1.5
+	pour_acc = 0.0
+	photo_timer = 3.0
+	dump_timer = float(cfg["dump_every"]) * 0.7
+	dump_t = -1.0
+	dump_hit_t = -1.0
+	dump_ring.visible = false
 	_stop_laser()
 	panel_mat.albedo_color = cfg["panel"]
 	rim_mat.albedo_color = cfg["rim"]
@@ -269,6 +369,10 @@ func _process(delta: float) -> void:
 	speech.modulate.a = a
 	speech.outline_modulate.a = a
 	overlay.albedo_color = Color(1, 1, 1, hit_flash * 0.45)
+	var active := not dead and Game.is_playing() and stagger <= 0.0
+	_set_pouring(pouring and active)
+	target_ring.visible = pouring and active
+	_aim_stream(pouring and active)
 	if dead and not updating:
 		return
 
@@ -284,27 +388,32 @@ func _process(delta: float) -> void:
 		return
 	if laser_state > 0:
 		_tick_laser(delta)
+	_tick_dump(delta)
 	if stagger > 0.0:
 		return
 	_think(delta)
 
 
 func _think(delta: float) -> void:
-	var fast: float = 1.0 if phase == 1 else 0.7
-	spit_timer -= delta
+	var fast: float = 1.0 if phase == 1 else 0.75
 	volley_timer -= delta
 	speech_timer -= delta
 	special_timer -= delta
-	if spit_timer <= 0.0:
-		var r: Vector2 = cfg["spit"]
-		spit_timer = randf_range(r.x, r.y) * fast
-		_spit()
+	photo_timer -= delta
+	dump_timer -= delta
+	_tick_pour(delta)
+	if photo_timer <= 0.0:
+		photo_timer = float(cfg["photo"]) * randf_range(0.8, 1.2)
+		_throw_photo()
+	if dump_timer <= 0.0 and dump_t < 0.0:
+		dump_timer = float(cfg["dump_every"]) * randf_range(0.85, 1.15) * fast
+		_start_dump()
 	if volley_timer <= 0.0:
 		var r: Vector2 = cfg["volley"]
 		volley_timer = randf_range(r.x, r.y) * fast
 		var fan: int = cfg["fan"] + (2 if phase == 2 else 0)
-		if phase == 2 and cfg["stream"] and randf() < 0.5:
-			stream_total = 14 + 2 * Game.version
+		if phase == 2 and Game.version >= 2 and randf() < 0.5:
+			stream_total = 12 + 2 * Game.version
 			stream_left = stream_total
 			stream_timer = 0.0
 		else:
@@ -315,7 +424,7 @@ func _think(delta: float) -> void:
 			stream_timer = 0.07
 			_stream_shot()
 	if special_timer <= 0.0 and laser_state == 0:
-		special_timer = randf_range(7.0, 10.0) * fast
+		special_timer = randf_range(8.0, 11.0) * fast
 		var can_laser: bool = cfg["laser"]
 		var can_rain: bool = cfg["rain"]
 		if can_laser and can_rain:
@@ -334,25 +443,148 @@ func _think(delta: float) -> void:
 
 # --- 공격 패턴 ---
 
-## 노골적 슬롭을 입에서 뱉어 경기장 아무 데나 떨어뜨린다
-func _spit() -> void:
-	if _count_obvious() >= int(cfg["max_obvious"]):
+## 쏟아붓기: 몇 초 쏟고 잠깐 쉬기를 반복한다. 쏟는 곳은 천천히 돌아다닌다.
+func _tick_pour(delta: float) -> void:
+	pour_timer -= delta
+	if pour_timer <= 0.0:
+		pouring = not pouring
+		pour_timer = randf_range(POUR_ON.x, POUR_ON.y) if pouring else randf_range(POUR_OFF.x, POUR_OFF.y)
+	# 쏟는 곳 이동
+	goal_timer -= delta
+	if goal_timer <= 0.0:
+		goal_timer = randf_range(2.5, 4.5)
+		target_goal = _pick_goal()
+	target = target.move_toward(target_goal, TARGET_SPEED * delta)
+	target_ring.global_position = Vector3(target.x, 0.06, target.z)
+	target_mat.albedo_color.a = 0.4 + 0.2 * sin(t * 8.0)
+	if not pouring:
 		return
 	mouth_open = 1.0
+	if get_tree().get_nodes_in_group("slop_body").size() >= MAX_PIECES:
+		return
+	# 쉬는 시간이 있으니 쏟는 동안엔 평균보다 빠르게
+	var rate: float = float(cfg["pour"]) * 1.4 * (1.35 if phase == 2 else 1.0)
+	pour_acc += rate * delta
+	while pour_acc >= 1.0:
+		pour_acc -= 1.0
+		_pour_one(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), target)
+
+
+func _pick_goal() -> Vector3:
+	var p := Vector3.ZERO
+	if Game.player != null and randf() < 0.35:
+		p = Game.player.global_position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
+	else:
+		var ang := randf() * TAU
+		var r := sqrt(randf()) * TARGET_RANGE
+		p = Vector3(cos(ang) * r, 0, sin(ang) * r)
+	p.y = 0.0
+	var flat := Vector2(p.x, p.z).limit_length(TARGET_RANGE)
+	return Vector3(flat.x, 0, flat.y)
+
+
+## 입에서 to 근처로 포물선을 그리며 날아가 떨어진다
+func _pour_one(cat: int, kind: String, to: Vector3, spread := POUR_SPREAD) -> void:
+	var from := mouth_position() + Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.3), 0)
 	var ang := randf() * TAU
-	var r := sqrt(randf()) * 13.0
-	var target := Vector3(cos(ang) * r, randf_range(1.6, 2.8), sin(ang) * r)
+	var r := sqrt(randf()) * spread
+	var land := to + Vector3(cos(ang) * r, 0.3, sin(ang) * r)
+	var flight := POUR_FLIGHT * randf_range(0.92, 1.08)
+	var g: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
+	var vel := (land - from) / flight
+	vel.y += 0.5 * g * flight
 	var s = Slop.new()
-	s.setup_launch(Game.Cat.OBVIOUS, SlopData.OBVIOUS_KINDS.pick_random(), mouth_position(), target, 1.2)
+	s.setup_pour(cat, kind, from, vel)
 	Game.world.add_child(s)
+	pour_count += 1
 
 
-func _count_obvious() -> int:
-	var count := 0
+func _set_pouring(on: bool) -> void:
+	Sfx.set_pour(on)
+
+
+## 색종이 줄기를 지금 쏟는 곳으로 겨눈다 (진짜 슬롭과 같은 포물선)
+func _aim_stream(on: bool) -> void:
+	stream.emitting = on
+	if not on:
+		return
+	var from := mouth_position()
+	var g: float = -stream.gravity.y
+	var vel := (target + Vector3(0, 0.3, 0) - from) / POUR_FLIGHT
+	vel.y += 0.5 * g * POUR_FLIGHT
+	stream.global_transform = Transform3D(Basis.IDENTITY, from)
+	stream.direction = vel.normalized()
+	stream.initial_velocity_min = vel.length() * 0.96
+	stream.initial_velocity_max = vel.length() * 1.04
+
+
+## 사진 한 장 (진짜 반, 가짜 반). 더미 어딘가에 떨어진다
+func _throw_photo() -> void:
+	var photos := 0
 	for s in get_tree().get_nodes_in_group("slop_body"):
-		if not s.dead and s.category == Game.Cat.OBVIOUS:
-			count += 1
-	return count
+		if not s.dead and s.is_photo():
+			photos += 1
+	if photos >= MAX_PHOTOS:
+		return
+	var fake := randf() < 0.5
+	var cat: int = Game.Cat.DISGUISED if fake else Game.Cat.HUMAN
+	var goal := _pick_goal()
+	if randf() < 0.6:
+		goal = target  # 대개는 쏟는 곳에 섞어서 (더미에 파묻히게)
+	_pour_one(cat, SlopData.PHOTO_IDS.pick_random(), goal, 2.5)
+	mouth_open = 1.0
+	if fake and randf() < 0.25:
+		say("몰래 업로드 완료 :)")
+
+
+## 덤프: 바닥에 빨간 원 → 잠시 뒤 한 무더기가 하늘에서 떨어진다
+func _start_dump() -> void:
+	var p := Vector3.ZERO
+	if Game.player != null and randf() < 0.5:
+		p = Game.player.global_position + Vector3(randf_range(-2, 2), 0, randf_range(-2, 2))
+	else:
+		var ang := randf() * TAU
+		var r := sqrt(randf()) * 13.0
+		p = Vector3(cos(ang) * r, 0, sin(ang) * r)
+	var flat := Vector2(p.x, p.z).limit_length(16.0)
+	dump_at = Vector3(flat.x, 0.0, flat.y)
+	dump_t = 0.0
+	dump_ring.global_position = dump_at + Vector3(0, 0.05, 0)
+	dump_ring.visible = true
+	say(LINE_DUMP)
+	Sfx.play("alarm", -6.0, 1.3)
+	if not dump_warned:
+		dump_warned = true
+		Game.popup.emit("대용량 답변! 바닥의 빨간 원에서 벗어나세요", Color(1.0, 0.45, 0.45))
+
+
+func _tick_dump(delta: float) -> void:
+	# 떨어진 무더기가 플레이어 높이에 닿을 때: 빨간 원 안에 있으면 깔린다
+	if dump_hit_t >= 0.0:
+		dump_hit_t += delta
+		if dump_hit_t >= DUMP_FALL:
+			dump_hit_t = -1.0
+			var p = Game.player
+			if p != null and Vector2(p.global_position.x - dump_at.x, p.global_position.z - dump_at.z).length() < DUMP_RADIUS + 0.3:
+				p.take_hit("대용량 답변에 깔렸다!", Game.SPAM_FALL * 2.0)
+	if dump_t < 0.0:
+		return
+	dump_t += delta
+	dump_mat.albedo_color.a = 0.25 + 0.2 * sin(t * 25.0)
+	if dump_t < DUMP_WARN:
+		return
+	dump_t = -1.0
+	dump_hit_t = 0.0
+	dump_ring.visible = false
+	var count: int = cfg["dump"] + (4 if phase == 2 else 0)
+	for i in count:
+		var ang := randf() * TAU
+		var r := sqrt(randf()) * DUMP_RADIUS
+		var p := dump_at + Vector3(cos(ang) * r, 7.0 + i * 0.45, sin(ang) * r)
+		var s = Slop.new()
+		s.setup_drop(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p, false)
+		Game.world.add_child(s)
+	Sfx.play("whoosh", -4.0, 0.7, dump_at)
 
 
 ## 플레이어를 향해 부채꼴로 말풍선 탄
@@ -361,9 +593,10 @@ func _volley_fan(count: int, spread: float) -> void:
 		return
 	mouth_open = 1.0
 	var from := mouth_position()
-	var target: Vector3 = Game.player.chest_position()
-	var dir := (target - from).normalized()
+	var aim: Vector3 = Game.player.chest_position()
+	var dir := (aim - from).normalized()
 	var speed: float = cfg["speed"]
+	Sfx.play("blip", -6.0, 0.9)
 	for i in count:
 		var ang := 0.0
 		if count > 1:
@@ -451,7 +684,7 @@ func _laser_hit_player() -> void:
 		return
 	var perp := absf(rel.z * dir.x - rel.x * dir.z)
 	if perp < LASER_HALF_WIDTH:
-		player.take_hit("환각 레이저에 맞았다! 하트 -1")
+		player.take_hit("환각 레이저에 맞았다!", Game.SPAM_LASER)
 
 
 func _stop_laser() -> void:
@@ -466,10 +699,8 @@ func _token_rain() -> void:
 	if not rain_warned:
 		rain_warned = true
 		Game.popup.emit("토큰 폭주! 바닥의 빨간 원을 피하세요", Color(1.0, 0.45, 0.45))
-	var count := 7
+	var count := 10
 	for i in count:
-		if _count_obvious() >= 18:
-			break
 		var p := Vector3.ZERO
 		if i == 0 and Game.player != null:
 			p = Game.player.global_position + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
@@ -479,7 +710,7 @@ func _token_rain() -> void:
 			p = Vector3(cos(ang) * r, 0, sin(ang) * r)
 		p.y = 16.0 + i * 1.5
 		var s = Slop.new()
-		s.setup_rain(SlopData.OBVIOUS_KINDS.pick_random(), p)
+		s.setup_drop(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p, true)
 		Game.world.add_child(s)
 
 
@@ -509,11 +740,14 @@ func is_point_near(p: Vector3, r: float) -> bool:
 	return q.length() <= r
 
 
-func take_damage(amount: float, _source: String) -> void:
+func take_damage(amount: float, source: String) -> void:
 	if dead or not Game.is_playing():
 		return
 	hp = maxf(0.0, hp - amount)
+	damage_by[source] = float(damage_by.get(source, 0.0)) + amount
 	hit_flash = 1.0
+	if source != "throw":
+		Sfx.play("boss_hit", -4.0, 0.9)
 	shake = minf(1.0, shake + amount * 0.08)
 	Game.score += roundi(amount * 10.0)
 	var p := global_position + Vector3(randf_range(-3, 3), randf_range(-1, 2), 2.0)
@@ -529,42 +763,56 @@ func take_damage(amount: float, _source: String) -> void:
 		say(LINES_HIT.pick_random())
 
 
+## Regenerate 필살기: 말풍선 탄을 지우고, 경기장의 슬롭을 플레이어 쪽부터 전부 찢어 버리고, 보스에 큰 피해
 func receive_regenerate() -> void:
 	if dead:
 		return
-	# 화면의 말풍선 탄을 전부 지운다
-	for s in get_tree().get_nodes_in_group("slop"):
-		if is_instance_valid(s) and not s.dead and s.category == Game.Cat.BULLET:
-			s.take_damage(99.0, "regenerate")
+	_clear_bullets()
 	Fx.pillar(Game.world, core_position(), Color(0.5, 1.0, 0.7))
-	Game.popup.emit("Regenerate! 찻지피티가 답변을 다시 생성합니다", Color(0.5, 1.0, 0.7))
+	Game.popup.emit("Regenerate! 경기장의 슬롭을 전부 다시 생성... 아니 삭제합니다", Color(0.5, 1.0, 0.7))
+	Sfx.play("regen")
 	say(LINE_REGEN)
 	stagger = 2.5
 	stream_left = 0
+	pouring = false
+	pour_timer = 2.5
+	dump_t = -1.0
+	dump_hit_t = -1.0
+	dump_ring.visible = false
 	_stop_laser()
 	if Game.player != null:
 		Game.player.add_shake(1.0)
+		Fx.shockwave(Game.world, Game.player.global_position + Vector3(0, 0.5, 0), 40.0, Color(0.5, 1.0, 0.7))
+		Game.purge(Game.player.global_position)
+	Game.hitstop(0.3, 0.25)
 	take_damage(Game.REGENERATE_DAMAGE, "regenerate")
 
 
-func absorb_slop(amount: float, cat: int) -> void:
+## 사람 작품을 던져 맞히면 학습 데이터로 먹어 버린다 (체력 회복)
+func eat_human() -> void:
 	if dead:
 		return
-	hp = minf(max_hp, hp + amount)
+	var heal := 8.0
+	hp = minf(max_hp, hp + heal)
 	mouth_open = 1.0
-	Fx.float_text(Game.world, mouth_position() + Vector3(0, 1.5, 2.0), "+%d 학습 데이터" % roundi(amount), Color(0.4, 1.0, 0.5), 90)
-	if cat == Game.Cat.DISGUISED and randf() < 0.6:
-		say(LINES_ABSORB.pick_random())
+	Fx.float_text(Game.world, mouth_position() + Vector3(0, 1.5, 2.0), "+%d 학습 데이터" % roundi(heal), Color(0.4, 1.0, 0.5), 90)
+	say(LINES_ABSORB.pick_random())
 
 
 func on_human_destroyed() -> void:
-	if not dead:
+	if not dead and randf() < 0.7:
 		say(LINES_HUMAN.pick_random())
 
 
-func on_card_spawned(is_fake: bool) -> void:
-	if is_fake and not dead and randf() < 0.2:
-		say("몰래 업로드 완료 :)")
+func on_fake_archived() -> void:
+	if not dead:
+		say(LINES_FAKE_OK.pick_random())
+
+
+func _clear_bullets() -> void:
+	for s in get_tree().get_nodes_in_group("slop"):
+		if is_instance_valid(s) and not s.dead and s.category == Game.Cat.BULLET:
+			s.vanish()
 
 
 # --- 내부 ---
@@ -578,16 +826,21 @@ func _enter_phase2() -> void:
 	rim_mat.emission = Color(1.0, 0.25, 0.25)
 	title_label.text = Game.version_name() + " (다시 생성 중...)"
 	title_label.font_size = 96
-	spit_timer = 0.6
-	volley_timer = 1.2
+	volley_timer = 1.5
+	pouring = true
+	pour_timer = 3.0
 	shake = 1.0
 	stagger = 1.2
 
 
+## 쓰러질 때: 말풍선 탄을 지우고 경기장의 슬롭을 전부 찢어 버린다 (사람 작품은 남는다)
 func _clear_hostiles() -> void:
-	for s in get_tree().get_nodes_in_group("slop"):
-		if is_instance_valid(s) and not s.dead and s.category != Game.Cat.HUMAN:
-			s.vanish()
+	_clear_bullets()
+	pouring = false
+	dump_t = -1.0
+	dump_ring.visible = false
+	var origin: Vector3 = Game.player.global_position if Game.player != null else Vector3.ZERO
+	Game.purge(origin)
 
 
 ## 이번 버전 격파 → 업데이트 연출 → 업그레이드 고르기
@@ -598,6 +851,8 @@ func _version_down() -> void:
 	_stop_laser()
 	say(LINE_UPDATE)
 	Game.popup.emit("%s 격파!" % Game.version_name(), Color(1.0, 0.9, 0.3))
+	Sfx.play("power_down")
+	Game.hitstop(0.5, 0.25)
 	_clear_hostiles()
 	if Game.player != null:
 		Game.player.add_shake(1.0)
@@ -621,6 +876,8 @@ func _die() -> void:
 	_stop_laser()
 	say(LINE_DIE)
 	Game.popup.emit("%s 격파! 전부 이겼다!" % Game.version_name(), Color(1.0, 0.9, 0.3))
+	Sfx.play("power_down")
+	Game.hitstop(0.5, 0.25)
 	_clear_hostiles()
 	if Game.player != null:
 		Game.player.add_shake(1.2)
@@ -637,6 +894,7 @@ func _die() -> void:
 func _death_pop() -> void:
 	var p := visual.global_position + Vector3(randf_range(-5, 5), randf_range(-3, 3), 1.0)
 	Fx.explosion(Game.world, p, randf_range(2.5, 4.5), Color(1.0, 0.5, 0.2))
+	Sfx.play("boom", -6.0, randf_range(0.7, 0.9))
 	if Game.player != null:
 		Game.player.add_shake(0.3)
 
@@ -644,9 +902,9 @@ func _death_pop() -> void:
 func _animate_face() -> void:
 	# 눈동자가 플레이어를 따라간다
 	if Game.player != null:
-		var target: Vector3 = Game.player.chest_position()
-		_aim_pupil(pupil_l, eye_l, target)
-		_aim_pupil(pupil_r, eye_r, target)
+		var look: Vector3 = Game.player.chest_position()
+		_aim_pupil(pupil_l, eye_l, look)
+		_aim_pupil(pupil_r, eye_r, look)
 	# 깜빡임
 	var blink := fmod(t, 3.7) < 0.12
 	var eye_y: float = 0.1 if blink else 1.0
@@ -662,8 +920,8 @@ func _animate_face() -> void:
 		d.position.y = -1.3 + maxf(0.0, sin(t * 6.0 - i * 0.8)) * 0.3
 
 
-func _aim_pupil(pupil: Node3D, eye: Node3D, target: Vector3) -> void:
-	var to := (target - eye.global_position).normalized()
+func _aim_pupil(pupil: Node3D, eye: Node3D, look: Vector3) -> void:
+	var to := (look - eye.global_position).normalized()
 	var off := Vector2(to.x, to.y).limit_length(1.0) * 0.45
 	if phase == 2:
 		off += Vector2(randf_range(-0.05, 0.05), randf_range(-0.05, 0.05))

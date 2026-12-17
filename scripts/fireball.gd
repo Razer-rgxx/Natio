@@ -1,7 +1,7 @@
 extends Node3D
 ## 충전형 불덩이. 무언가에 닿거나 수명이 다하면 범위 폭발한다.
 ## 폭발은 슬롭을 날려 보내고(넉백), 날아간 슬롭끼리 부딪혀 연쇄로 부서진다.
-## 사람이 만든 진짜도 같이 날아가니 조심.
+## 사람이 만든 진짜도 같이 날아가니 조심 (더미 속 흰 빛줄기 = 사진).
 
 const Fx := preload("res://scripts/fx.gd")
 
@@ -77,6 +77,7 @@ func _explode(pos: Vector3) -> void:
 	if Game.player != null:
 		var d: float = Game.player.global_position.distance_to(pos)
 		Game.player.add_shake(clampf(1.0 - d / 30.0, 0.0, 1.0) * (0.3 + charge * 0.6))
+	Sfx.play("boom", lerpf(-6.0, 0.0, charge), lerpf(1.15, 0.85, charge))
 	Game.blast(pos, radius, lerpf(2.0, 4.0, charge), lerpf(9.0, 16.0, charge), "fire")
 	if Game.boss != null and Game.boss.is_point_near(pos, radius):
 		Game.boss.take_damage(lerpf(3.0, 10.0, charge), "fire")

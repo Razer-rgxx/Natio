@@ -1,9 +1,9 @@
 extends CanvasLayer
-## 화면 UI: 보스 버전/체력, 하트/마나/Regenerate, 조준점(손 커서), 손 인식 상태,
+## 화면 UI: 보스 버전/체력, 슬롭 수위/마나/Regenerate, 연쇄, 조준점(손 커서), 손 인식 상태,
 ## 시작/일시정지/프롬프트 카드(업그레이드)/결과 화면.
 
-const HINT_MOUSE := "좌클릭 번개  ·  꾹 눌렀다 떼기 불덩이  ·  E 잡기(떼면 던지기)  ·  우클릭 방어막  ·  Q AI 판별  ·  R Regenerate  ·  H 손 인식"
-const HINT_HAND := "검지 번개  ·  주먹 잡기/불덩이 모으기  ·  주먹 풀기 던지기  ·  손바닥 방어막  ·  브이 AI 판별  ·  엄지 아래 Regenerate  ·  손을 화면 끝으로 = 시점 돌리기"
+const HINT_MOUSE := "좌클릭 번개  ·  꾹 눌렀다 떼기 불덩이  ·  E 한 무더기 잡기(떼면 던지기)  ·  사진 들고 우클릭 보관  ·  우클릭 방어막  ·  Q AI 판별  ·  R Regenerate  ·  Shift 대시"
+const HINT_HAND := "검지 번개  ·  주먹 불덩이(펴면 발사)  ·  락앤롤 잡기(풀면 던지기)  ·  사진 들고 엄지 위 보관  ·  손바닥 방어막  ·  브이 AI 판별  ·  엄지 아래 Regenerate"
 
 const CARD_BG := Color(0.13, 0.09, 0.21, 0.97)
 const CARD_BORDER := Color(0.55, 0.42, 0.85)
@@ -54,7 +54,11 @@ var root: Control
 var boss_name: Label
 var boss_bar: ProgressBar
 var subtitle: Label
-var hearts_label: Label
+var level_label: Label
+var level_bar: ProgressBar
+var level_fill: StyleBoxFlat
+var combo_label: Label
+var bury_rect: ColorRect
 var mana_bar: ProgressBar
 var gauge_bar: ProgressBar
 var gauge_label: Label
@@ -90,6 +94,8 @@ var copy_button: Button
 var subtitle_time := 0.0
 var popup_time := 0.0
 var hurt := 0.0
+var combo_pop := 0.0
+var shown_level := 0.0
 var t := 0.0
 
 
@@ -106,6 +112,13 @@ func _ready() -> void:
 	hurt_rect.color = Color(1, 0, 0, 0)
 	hurt_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hurt_rect)
+
+	# 수위가 높아지면 화면이 탁해진다 (파묻히는 느낌)
+	bury_rect = ColorRect.new()
+	bury_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bury_rect.color = Color(0.35, 0.12, 0.25, 0)
+	bury_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bury_rect)
 
 	hud_group = Control.new()
 	hud_group.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -132,6 +145,7 @@ func _ready() -> void:
 	Game.state_changed.connect(_on_state_changed)
 	Game.player_hurt.connect(_on_player_hurt)
 	Game.upgrade_offered.connect(_on_upgrade_offered)
+	Game.combo_changed.connect(_on_combo_changed)
 	_on_state_changed(Game.state)
 
 
@@ -224,20 +238,38 @@ func _build_hud() -> void:
 	score_label.position = Vector2(20, 14)
 	hud_group.add_child(score_label)
 
-	# 왼쪽 아래: 하트 / 마나 / Regenerate
+	# 오른쪽 가운데: 연쇄
+	combo_label = _label("", 44, Color(1.0, 0.7, 0.25))
+	combo_label.anchor_left = 1.0
+	combo_label.anchor_right = 1.0
+	combo_label.anchor_top = 0.42
+	combo_label.anchor_bottom = 0.42
+	combo_label.offset_left = -330
+	combo_label.offset_right = -30
+	combo_label.offset_top = -40
+	combo_label.offset_bottom = 40
+	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud_group.add_child(combo_label)
+
+	# 왼쪽 아래: 슬롭 수위 / 마나 / Regenerate
 	var bl := VBoxContainer.new()
 	bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bl.anchor_top = 1.0
 	bl.anchor_bottom = 1.0
 	bl.offset_left = 20
-	bl.offset_right = 360
-	bl.offset_top = -196
+	bl.offset_right = 420
+	bl.offset_top = -230
 	bl.offset_bottom = -52
 	bl.alignment = BoxContainer.ALIGNMENT_END
 	bl.add_theme_constant_override("separation", 6)
 	hud_group.add_child(bl)
-	hearts_label = _label("", 34, Color(1, 0.35, 0.45))
-	bl.add_child(hearts_label)
+	level_label = _label("", 24, Color(1.0, 0.85, 0.9))
+	bl.add_child(level_label)
+	level_bar = _bar(Color(0.95, 0.4, 0.7), Vector2(380, 24))
+	level_bar.max_value = 1.0
+	level_fill = level_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	bl.add_child(level_bar)
+	bl.add_child(_label(" ", 4))
 	bl.add_child(_label("마나", 18, Color(0.7, 0.85, 1.0)))
 	mana_bar = _bar(Color(0.3, 0.6, 1.0), Vector2(320, 14))
 	mana_bar.max_value = Game.MAX_MANA
@@ -304,9 +336,10 @@ func _build_title() -> void:
 	col.add_child(_centered(_label("거대 챗봇이 쏟아내는 AI 슬롭을 마법으로 박살내세요", 24)))
 	col.add_child(_label(" ", 8))
 	var rules := [
-		"· AI 슬롭은 부수고, 사람이 만든 진짜는 살려 두세요 (부수면 하트 -1)",
-		"· 슬롭은 잡아서 던지고, 불덩이로 날려 보내세요. 경기장 밖으로 떨어뜨리면 보너스",
-		"· 사진은 진짜와 가짜가 섞여 있어요. 다리 개수, 해 개수... 이상한 곳을 찾거나 AI 판별",
+		"· 찻지피티가 슬롭을 쏟아붓습니다. 경기장에 쌓이면 슬롭 수위가 오르고, 100%에서 3초면 파묻혀요",
+		"· 불덩이로 더미를 터뜨리고, 염력으로 한 무더기 집어 찻지피티에게 던지세요",
+		"· 더미 속 흰 빛줄기는 사진. 사람이 만든 진짜는 보관함으로 구출 (+500, 주변 정화)",
+		"· 가짜(AI 사진)를 보관하거나 진짜를 부수면 수위가 확 올라요. 다리 개수, 해 개수... 잘 보세요",
 		"· 찻지피티를 이기면 버전업해서 돌아옵니다. 그 사이에 프롬프트 카드를 하나 고르세요",
 	]
 	for line in rules:
@@ -434,7 +467,7 @@ func _process(delta: float) -> void:
 		boss_bar.max_value = boss.max_hp
 		boss_bar.value = boss.hp
 		boss_name.text = "%s   %d / %d" % [Game.version_name(), ceili(boss.hp), int(boss.max_hp)]
-	hearts_label.text = "♥".repeat(maxi(0, Game.hearts)) + "♡".repeat(maxi(0, Game.max_hearts - Game.hearts))
+	_update_level(delta)
 	mana_bar.value = Game.mana
 	gauge_bar.value = Game.gauge
 	var regen_key := "엄지 아래" if hand_on else "R"
@@ -444,7 +477,12 @@ func _process(delta: float) -> void:
 	else:
 		gauge_label.text = "Regenerate [%s]" % regen_key
 		gauge_label.modulate.a = 1.0
-	score_label.text = "점수 %d   ·   슬롭 %d개 박살" % [Game.score, Game.slop_destroyed]
+	score_label.text = "점수 %d   ·   박살 %d장   ·   구한 작품 %d점" % [Game.score, Game.slop_destroyed, Game.rescued]
+	combo_pop = maxf(0.0, combo_pop - delta * 5.0)
+	combo_label.scale = Vector2.ONE * (1.0 + 0.35 * combo_pop)
+	combo_label.pivot_offset = combo_label.size * Vector2(1.0, 0.5)
+	if Game.combo < 3:
+		combo_label.modulate.a = maxf(0.0, combo_label.modulate.a - delta * 3.0)
 	hint_label.text = HINT_HAND if hand_on else HINT_MOUSE
 
 	_update_cursor(hand_active)
@@ -480,10 +518,14 @@ func _update_cursor(hand_active: bool) -> void:
 	var charge := 0.0
 	var holding := false
 	var can_grab := false
+	var photo := false
+	var count := 0
 	if caster != null:
 		if caster.charging:
 			charge = caster.charge
-		holding = caster.held != null
+		holding = not caster.held.is_empty()
+		count = caster.held.size()
+		photo = holding and caster.holding_photo()
 		can_grab = not holding and caster.grab_candidate != null
 	cursor.holding = holding
 	cursor.grab_ready = can_grab
@@ -491,14 +533,50 @@ func _update_cursor(hand_active: bool) -> void:
 	charge_bar.value = charge
 
 	var text := ""
-	if holding:
-		text = "주먹을 풀면 던지기" if (hand_active and caster.hold_by_hand) else "E 떼면 던지기"
+	var by_hand: bool = hand_active and holding and caster.hold_by_hand
+	if photo:
+		text = "엄지 위: 보관함  ·  풀면 던지기" if by_hand else "우클릭: 보관함  ·  E 떼면 던지기"
+	elif holding:
+		text = ("풀면 던지기 (%d장)" if by_hand else "E 떼면 던지기 (%d장)") % count
 	elif can_grab:
-		text = "주먹: 잡기" if hand_active else "E: 잡기"
+		var target_photo: bool = caster.grab_candidate.is_photo()
+		if hand_active:
+			text = "락앤롤: 사진 잡기" if target_photo else "락앤롤: 한 무더기 잡기"
+		else:
+			text = "E: 사진 잡기" if target_photo else "E: 한 무더기 잡기"
 	elif hand_active:
 		text = Hand.gesture_name()
 	cursor_label.text = text
 	cursor.queue_redraw()
+
+
+func _update_level(delta: float) -> void:
+	var lv := Game.level()
+	shown_level = lerpf(shown_level, lv, minf(1.0, delta * 6.0))
+	level_bar.value = minf(1.0, shown_level)
+	var col := Color(0.55, 0.85, 0.6).lerp(Color(1.0, 0.75, 0.3), clampf(lv / 0.6, 0.0, 1.0))
+	if lv > 0.6:
+		col = Color(1.0, 0.75, 0.3).lerp(Color(1.0, 0.2, 0.2), clampf((lv - 0.6) / 0.4, 0.0, 1.0))
+	if lv >= 1.0:
+		col = col.lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 18.0))
+	level_fill.bg_color = col
+	if Game.bury_time > 0.0 and lv >= 1.0:
+		level_label.text = "파묻히는 중!  %.1f초" % maxf(0.0, Game.BURY_TIME - Game.bury_time)
+		level_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+	else:
+		level_label.text = "슬롭 수위 %d%%" % roundi(lv * 100.0)
+		level_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.9) if lv < 0.85 else Color(1.0, 0.45, 0.4))
+	var murk := clampf((lv - 0.7) / 0.3, 0.0, 1.0) * 0.28
+	if Game.bury_time > 0.0:
+		murk += Game.bury_time / Game.BURY_TIME * 0.35
+	bury_rect.color.a = murk if Game.state == Game.State.PLAYING else 0.0
+
+
+func _on_combo_changed(combo: int) -> void:
+	if combo >= 3:
+		combo_label.text = "%d 연쇄\nx%.1f" % [combo, Game.combo_mult()]
+		combo_label.modulate.a = 1.0
+		combo_pop = 1.0
 
 
 func _update_hand_status(hand_on: bool, hand_active: bool) -> void:
@@ -593,10 +671,10 @@ func _fill_result() -> void:
 		result_title.text = "찻지피티 전 버전 격파!"
 	else:
 		result_title.text = "슬롭에 파묻혔습니다..."
-	var body := "오늘 슬롭 %d개 박살냄\n" % Game.slop_destroyed
-	body += "위장 슬롭 적발 %d개  ·  반사 %d회\n" % [Game.disguised_caught, Game.reflects]
-	body += "장외 %d개  ·  최대 연쇄 x%d\n" % [Game.ring_outs, Game.best_combo]
-	body += "실수로 부순 사람 작품 %d개\n" % Game.human_destroyed
+	var body := "슬롭 %d장 박살  ·  사람 작품 %d점 구출\n" % [Game.slop_destroyed, Game.rescued]
+	body += "가짜 사진 적발 %d장  ·  반사 %d회  ·  장외 %d장\n" % [Game.disguised_caught, Game.reflects, Game.ring_outs]
+	body += "한 방 최대 %d장  ·  최대 연쇄 %d\n" % [Game.biggest_blast, Game.best_combo]
+	body += "실수: 진짜를 부숨 %d  ·  가짜를 보관 %d\n" % [Game.human_destroyed, Game.fakes_archived]
 	var reached := Game.version_name(Game.LAST_VERSION) if Game.victory else Game.version_name()
 	body += "%s  ·  %s  ·  점수 %d" % [reached, Game.play_time_text(), Game.score]
 	result_body.text = body

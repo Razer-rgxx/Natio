@@ -19,6 +19,9 @@ const HIT_INVULN := 1.1
 const HAND_EDGE := 0.12        # 손이 화면 양 끝 이 비율 안으로 가면 시점이 돈다
 const HAND_TURN_SPEED := 2.4   # rad/s
 const HAND_PITCH_SPEED := 1.2
+const KICK_RANGE := 1.1        # 걸어가면 이 거리 안의 슬롭을 발로 차서 밀어낸다
+const KICK_WALK := 2.0
+const KICK_DASH := 9.0         # 대시로 더미를 뚫고 지나가면 슬롭이 날아간다
 
 var head: Node3D
 var camera: Camera3D
@@ -119,6 +122,8 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 
 	move_and_slide()
+	if playing:
+		_kick_slop()
 
 	# 원형 경기장 밖으로 못 나가게
 	var flat := Vector2(global_position.x, global_position.z)
@@ -128,6 +133,34 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < -20.0:
 		global_position = Vector3(0, 1, 8)
 		velocity = Vector3.ZERO
+
+
+## 발에 걸린 슬롭을 밀어낸다 (더미 속을 걸어 다닐 수 있게)
+func _kick_slop() -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if speed < 1.0:
+		return
+	var dashing := dash_time > 0.0
+	var me := global_position
+	var kicked := 0
+	for s in get_tree().get_nodes_in_group("slop_body"):
+		if s.dead or s.kick_cd > 0.0 or not s.is_grabbable():
+			continue
+		var p: Vector3 = s.global_position
+		if p.y > me.y + 1.5:
+			continue
+		var flat := Vector2(p.x - me.x, p.z - me.z)
+		var d := flat.length()
+		if d > KICK_RANGE + s.radius * 0.4:
+			continue
+		var away := Vector3(flat.x, 0.0, flat.y) / maxf(d, 0.01)
+		var fwd := Vector3(velocity.x, 0.0, velocity.z) / speed
+		var dir := (away + fwd * 0.8 + Vector3.UP * (0.9 if dashing else 0.5)).normalized()
+		s.push(dir * (KICK_DASH if dashing else KICK_WALK))
+		s.kick_cd = 0.35
+		kicked += 1
+	if dashing and kicked > 0:
+		Sfx.play("thud", -6.0, 1.3)
 
 
 func _process(delta: float) -> void:
@@ -190,11 +223,11 @@ func add_shake(amount: float) -> void:
 	shake = minf(1.5, shake + amount)
 
 
-## 맞으면 true. 대시 중이거나 방금 맞았으면 무시한다.
-func take_hit(reason: String) -> bool:
+## 맞으면 true. 대시 중이거나 방금 맞았으면 무시한다. amount = 오르는 슬롭 수위
+func take_hit(reason: String, amount: float) -> bool:
 	if invuln > 0.0 or not Game.is_playing():
 		return false
 	invuln = HIT_INVULN
 	shake = 1.0
-	Game.damage_player(reason)
+	Game.damage_player(reason, amount)
 	return true

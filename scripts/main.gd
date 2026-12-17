@@ -1,21 +1,27 @@
 extends Node3D
-## 메인 씬. 경기장/조명/플레이어/보스/HUD를 코드로 조립하고,
-## "인터넷 사진"(사람이 찍은 진짜 + AI가 만든 위장 슬롭)을 경기장 가장자리에서 흘려보낸다.
-## 가끔은 같은 설명의 진짜와 가짜가 나란히 나온다. 그림 속 이상한 곳(다리 다섯, 해 두 개...)으로 구분.
+## 메인 씬. 경기장/조명/플레이어/보스/HUD를 코드로 조립한다.
+## 플레이어 뒤쪽(보스 반대편)에는 "사람 작품 보관함" 벽이 있어서, 구출한 사진이 여기에 걸린다.
 
 const Fx := preload("res://scripts/fx.gd")
 const Player := preload("res://scripts/player.gd")
 const Boss := preload("res://scripts/boss.gd")
 const Slop := preload("res://scripts/slop.gd")
 const SlopData := preload("res://scripts/slop_data.gd")
+const Shreds := preload("res://scripts/shreds.gd")
 const Hud := preload("res://scripts/hud.gd")
 
 const ARENA_RADIUS := 20.0
-const MAX_CARDS := 6
-const PAIR_CHANCE := 0.35
+const GALLERY_Z := 21.0           # 보관함 벽 위치 (경기장 가장자리 바로 바깥)
+const GALLERY_COLS := 6
+const GALLERY_ROWS := 3
+const GALLERY_STEP := Vector2(1.75, 1.75)
+const GALLERY_BOTTOM := 1.6
+const START_PILE := 28            # 시작할 때 깔려 있는 밈 슬롭 수
 
-var card_timer := 2.0
 var blink_mats: Array[StandardMaterial3D] = []
+var gallery: Node3D
+var gallery_next := 0
+var gallery_frames: Array[MeshInstance3D] = []
 var t := 0.0
 
 
@@ -25,6 +31,11 @@ func _ready() -> void:
 	Game.world = self
 	_build_environment()
 	_build_arena()
+	_build_gallery()
+
+	var shreds = Shreds.new()
+	add_child(shreds)
+	Game.shreds = shreds
 
 	var player = Player.new()
 	add_child(player)
@@ -36,10 +47,7 @@ func _ready() -> void:
 	Game.boss = boss
 
 	add_child(Hud.new())
-
-	# 시작하자마자 같은 설명의 진짜 하나, 가짜 하나를 나란히 띄워서 차이를 보여준다
-	_spawn_card(Game.Cat.HUMAN, "dog", Vector3(-3.5, 2.2, 3))
-	_spawn_card(Game.Cat.DISGUISED, "dog", Vector3(3.5, 2.2, 3))
+	_spawn_start_pile()
 
 
 func _process(delta: float) -> void:
@@ -47,55 +55,89 @@ func _process(delta: float) -> void:
 	for i in blink_mats.size():
 		blink_mats[i].emission_energy_multiplier = 1.0 + 2.0 * maxf(0.0, sin(t * 3.0 + i * 1.7))
 
-	if not Game.is_playing() or Game.boss == null or Game.boss.dead:
-		return
-	card_timer -= delta
-	if card_timer <= 0.0:
-		var hard: bool = Game.boss.phase >= 2 or Game.version >= 3
-		card_timer = randf_range(1.8, 3.0) if hard else randf_range(2.5, 4.0)
-		var id: String = SlopData.PHOTO_IDS.pick_random()
-		var p := _edge_point()
-		if randf() < PAIR_CHANCE and _card_count() + 2 <= MAX_CARDS:
-			# 진짜와 가짜를 나란히 (좌우는 무작위)
-			var side := p.cross(Vector3.UP).normalized() * 1.9
-			var flip: float = 1.0 if randf() < 0.5 else -1.0
-			_spawn_card(Game.Cat.HUMAN, id, p + side * flip)
-			_spawn_card(Game.Cat.DISGUISED, id, p - side * flip)
-		else:
-			var fake_chance := 0.4 + 0.05 * Game.version
-			var cat: int = Game.Cat.DISGUISED if randf() < fake_chance else Game.Cat.HUMAN
-			_spawn_card(cat, id, p)
+
+## 시작할 때부터 슬롭이 좀 쌓여 있다. 플레이어 앞에는 같은 설명의 진짜 하나, 가짜 하나.
+func _spawn_start_pile() -> void:
+	for i in START_PILE:
+		var ang := randf_range(-PI, 0.0)  # 플레이어 앞(보스 쪽) 반원
+		var r := randf_range(3.0, 12.0)
+		var p := Vector3(cos(ang) * r * 1.2, randf_range(0.5, 3.5), 2.0 + sin(ang) * r)
+		var s = Slop.new()
+		s.setup_rest(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p)
+		add_child(s)
+	var flip: float = 1.0 if randf() < 0.5 else -1.0
+	for k in 2:
+		var s = Slop.new()
+		var cat: int = Game.Cat.HUMAN if k == 0 else Game.Cat.DISGUISED
+		s.setup_rest(cat, "dog", Vector3(2.2 * flip * (1.0 if k == 0 else -1.0), 0.6, 4.5))
+		add_child(s)
 
 
-func _card_count() -> int:
-	var cards := 0
-	for s in get_tree().get_nodes_in_group("slop_body"):
-		if not s.dead and (s.category == Game.Cat.HUMAN or s.category == Game.Cat.DISGUISED):
-			cards += 1
-	return cards
+# --- 사람 작품 보관함 ---
+
+## 보관함 벽에서 다음 빈 칸 (사진이 날아갈 곳). 벽은 경기장 중앙을 바라본다.
+func gallery_slot() -> Transform3D:
+	var i := gallery_next % (GALLERY_COLS * GALLERY_ROWS)
+	var col := i % GALLERY_COLS
+	var row := i / GALLERY_COLS
+	var x := (float(col) - (GALLERY_COLS - 1) * 0.5) * GALLERY_STEP.x
+	var y := GALLERY_BOTTOM + float(GALLERY_ROWS - 1 - row) * GALLERY_STEP.y
+	var b := Basis(Vector3.UP, PI)  # 앞면(+Z)이 경기장 쪽(-Z)을 보게
+	return Transform3D(b, Vector3(x, y, GALLERY_Z - 0.25))
 
 
-func _spawn_card(cat: int, id: String, pos: Vector3) -> void:
-	if _card_count() >= MAX_CARDS:
-		return
-	var s = Slop.new()
-	s.setup_drift(cat, id, pos)
-	add_child(s)
-	Fx.portal_flash(self, pos, Color(0.7, 0.8, 1.0))
-	if Game.boss != null:
-		Game.boss.on_card_spawned(cat == Game.Cat.DISGUISED)
+## 구출한 사진을 벽에 건다 (game.gd가 부른다)
+func hang_in_gallery(tex: String, _from: Vector3) -> void:
+	var slot := gallery_slot()
+	var i := gallery_next % (GALLERY_COLS * GALLERY_ROWS)
+	gallery_next += 1
+	var m: MeshInstance3D = gallery_frames[i]
+	m.mesh = SlopData.mesh(tex)
+	m.material_override = SlopData.material(tex)
+	m.global_transform = slot
+	m.visible = true
+	m.scale = Vector3.ONE * 0.2
+	var tw := m.create_tween()
+	tw.tween_property(m, "scale", Vector3.ONE * 1.12, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(m, "scale", Vector3.ONE, 0.15)
+	Fx.burst_at(self, slot.origin, Color(1.0, 0.85, 0.3), 16, 4.0)
 
 
-## 경기장 가장자리 아무 곳 (플레이어 바로 옆은 피한다)
-func _edge_point() -> Vector3:
-	var p := Vector3.ZERO
-	for i in 8:
-		var ang := randf() * TAU
-		p = Vector3(cos(ang), 0.0, sin(ang)) * (ARENA_RADIUS - 4.0)
-		p.y = randf_range(1.8, 2.8)
-		if Game.player == null or p.distance_to(Game.player.global_position) > 6.0:
-			break
-	return p
+func _build_gallery() -> void:
+	gallery = Node3D.new()
+	add_child(gallery)
+	var w := GALLERY_COLS * GALLERY_STEP.x + 1.0
+	var h := GALLERY_ROWS * GALLERY_STEP.y + 1.4
+	var wall := Fx.mesh(gallery, Fx.box(Vector3(w, h, 0.3)), Fx.mat(Color(0.16, 0.12, 0.2)),
+		Vector3(0, GALLERY_BOTTOM - 0.9 + h * 0.5, GALLERY_Z + 0.1))
+	wall.material_override.roughness = 0.9
+	var trim := Fx.mat(Color(1.0, 0.82, 0.4), 1.6)
+	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9, GALLERY_Z))
+	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9 + h, GALLERY_Z))
+	var title := Fx.label(gallery, "사람 작품 보관함", 150, Color(1.0, 0.88, 0.55),
+		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1))
+	title.rotation.y = PI
+	title.pixel_size = 0.006
+	title.outline_size = 18
+	title.outline_modulate = Color(0.1, 0.05, 0.15)
+	# 빈 액자 자리
+	var empty := Fx.mat(Color(0.24, 0.2, 0.3))
+	for i in GALLERY_COLS * GALLERY_ROWS:
+		gallery_next = i
+		var slot := gallery_slot()
+		var frame := Fx.mesh(gallery, Fx.box(Vector3(1.45, 1.45, 0.05)), empty)
+		frame.global_transform = Transform3D(slot.basis, slot.origin + Vector3(0, 0, 0.12))
+		var pic := MeshInstance3D.new()
+		pic.visible = false
+		gallery.add_child(pic)
+		gallery_frames.append(pic)
+	gallery_next = 0
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.85, 0.6)
+	light.light_energy = 1.5
+	light.omni_range = 10.0
+	gallery.add_child(light)
+	light.position = Vector3(0, 4.0, GALLERY_Z - 3.0)
 
 
 func _build_environment() -> void:
@@ -172,8 +214,8 @@ func _build_arena() -> void:
 	for i in count:
 		var ang := TAU * float(i) / float(count)
 		var p := Vector3(cos(ang), 0, sin(ang)) * (ARENA_RADIUS - 0.6)
-		if p.z < -ARENA_RADIUS * 0.7:
-			continue  # 보스 쪽은 비워 둔다
+		if p.z < -ARENA_RADIUS * 0.7 or p.z > ARENA_RADIUS * 0.8:
+			continue  # 보스 쪽과 보관함 쪽은 비워 둔다
 		var rack := StaticBody3D.new()
 		rack.collision_layer = Game.LAYER_WORLD
 		rack.collision_mask = 0
