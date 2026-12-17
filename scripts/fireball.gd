@@ -1,6 +1,7 @@
 extends Node3D
 ## 충전형 불덩이. 무언가에 닿거나 수명이 다하면 범위 폭발한다.
-## 폭발은 사람이 만든 진짜도 같이 부수니 조심.
+## 폭발은 슬롭을 날려 보내고(넉백), 날아간 슬롭끼리 부딪혀 연쇄로 부서진다.
+## 사람이 만든 진짜도 같이 날아가니 조심.
 
 const Fx := preload("res://scripts/fx.gd")
 
@@ -12,15 +13,17 @@ var radius := 3.0
 var life := 4.0
 var start_pos := Vector3.ZERO
 var exploded := false
+var exclude: Array[RID] = []
 var light: OmniLight3D
 
 
 ## add_child 전에 호출
-func setup(start: Vector3, dir: Vector3, c: float) -> void:
+func setup(start: Vector3, dir: Vector3, c: float, skip: Array[RID] = []) -> void:
 	start_pos = start
 	charge = c
 	velocity = dir * lerpf(32.0, 24.0, c)
-	radius = lerpf(2.5, 6.0, c)
+	radius = lerpf(2.5, 6.0, c) * (1.0 + 0.4 * Game.up("blast"))
+	exclude = skip
 
 
 func _ready() -> void:
@@ -57,7 +60,7 @@ func _physics_process(delta: float) -> void:
 	life -= delta
 	var from := global_position
 	var to := from + velocity * delta
-	var q := PhysicsRayQueryParameters3D.create(from, to, Game.LAYER_WORLD | Game.LAYER_SLOP | Game.LAYER_BOSS)
+	var q := PhysicsRayQueryParameters3D.create(from, to, Game.LAYER_WORLD | Game.LAYER_SLOP | Game.LAYER_BOSS, exclude)
 	q.collide_with_areas = true
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
@@ -74,13 +77,7 @@ func _explode(pos: Vector3) -> void:
 	if Game.player != null:
 		var d: float = Game.player.global_position.distance_to(pos)
 		Game.player.add_shake(clampf(1.0 - d / 30.0, 0.0, 1.0) * (0.3 + charge * 0.6))
-	var dmg := lerpf(2.0, 4.0, charge)
-	for s in get_tree().get_nodes_in_group("slop"):
-		if not is_instance_valid(s) or s.dead:
-			continue
-		var r: float = s.radius
-		if s.global_position.distance_to(pos) <= radius + r:
-			s.take_damage(dmg, "fire")
+	Game.blast(pos, radius, lerpf(2.0, 4.0, charge), lerpf(9.0, 16.0, charge), "fire")
 	if Game.boss != null and Game.boss.is_point_near(pos, radius):
 		Game.boss.take_damage(lerpf(3.0, 10.0, charge), "fire")
 	queue_free()

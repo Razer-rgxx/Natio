@@ -1,7 +1,54 @@
 extends CanvasLayer
-## 화면 UI: 보스 체력, 하트/마나/Regenerate 게이지, 알림, 시작/일시정지/결과 화면.
+## 화면 UI: 보스 버전/체력, 하트/마나/Regenerate, 조준점(손 커서), 손 인식 상태,
+## 시작/일시정지/프롬프트 카드(업그레이드)/결과 화면.
 
-const HINT := "좌클릭 번개  ·  꾹 눌렀다 떼기 불덩이  ·  우클릭(F) 방어막=반사  ·  Q AI 판별  ·  R Regenerate  ·  Shift 대시  ·  Space 점프"
+const HINT_MOUSE := "좌클릭 번개  ·  꾹 눌렀다 떼기 불덩이  ·  E 잡기(떼면 던지기)  ·  우클릭 방어막  ·  Q AI 판별  ·  R Regenerate  ·  H 손 인식"
+const HINT_HAND := "검지 번개  ·  주먹 잡기/불덩이 모으기  ·  주먹 풀기 던지기  ·  손바닥 방어막  ·  브이 AI 판별  ·  엄지 아래 Regenerate  ·  손을 화면 끝으로 = 시점 돌리기"
+
+const CARD_BG := Color(0.13, 0.09, 0.21, 0.97)
+const CARD_BORDER := Color(0.55, 0.42, 0.85)
+const CARD_HI_BG := Color(0.22, 0.15, 0.33, 0.98)
+const CARD_HI_BORDER := Color(1.0, 0.85, 0.4)
+
+const GESTURE_COLORS := {
+	"Closed_Fist": Color(1.0, 0.6, 0.25),
+	"Open_Palm": Color(0.45, 0.75, 1.0),
+	"Pointing_Up": Color(0.6, 0.9, 1.0),
+	"Victory": Color(1.0, 0.85, 0.3),
+	"Thumb_Up": Color(0.6, 1.0, 0.7),
+	"Thumb_Down": Color(0.5, 1.0, 0.65),
+}
+
+
+## 조준점. 마우스면 가운데 십자, 손이면 손 위치를 따라다니는 고리.
+class Cursor extends Control:
+	var hand_mode := false
+	var color := Color(1, 1, 1, 0.9)
+	var grab_ready := false
+	var holding := false
+	var t := 0.0
+
+	func _draw() -> void:
+		var shadow := Color(0, 0, 0, 0.55)
+		if hand_mode:
+			draw_arc(Vector2.ZERO, 22.0, 0.0, TAU, 40, shadow, 6.0, true)
+			draw_arc(Vector2.ZERO, 22.0, 0.0, TAU, 40, color, 3.0, true)
+			draw_circle(Vector2.ZERO, 3.5, color)
+		else:
+			for r in [Rect2(-1, -11, 2, 7), Rect2(-1, 4, 2, 7), Rect2(-11, -1, 7, 2), Rect2(4, -1, 7, 2), Rect2(-1, -1, 2, 2)]:
+				draw_rect(r.grow(1.0), shadow)
+				draw_rect(r, color)
+		if grab_ready or holding:
+			var purple := Color(0.8, 0.6, 1.0, 0.95)
+			var rad := 31.0 + (2.5 * sin(t * 8.0) if grab_ready else 0.0)
+			# 잡을 수 있으면 끊긴 고리, 들고 있으면 꽉 찬 고리
+			if holding:
+				draw_arc(Vector2.ZERO, rad, 0.0, TAU, 48, purple, 3.0, true)
+			else:
+				for i in 4:
+					var a := t * 1.5 + i * TAU / 4.0
+					draw_arc(Vector2.ZERO, rad, a, a + 0.9, 12, purple, 3.0, true)
+
 
 var root: Control
 var boss_name: Label
@@ -13,15 +60,31 @@ var gauge_bar: ProgressBar
 var gauge_label: Label
 var score_label: Label
 var popup_label: Label
+var hint_label: Label
+var hand_status: Label
+var upgrades_label: Label
+var cursor: Cursor
+var cursor_label: Label
 var charge_bar: ProgressBar
 var hurt_rect: ColorRect
 var hud_group: Control
 var title_panel: Control
 var start_label: Label
 var pause_panel: Control
+var pause_label: Label
+var upgrade_panel: Control
+var upgrade_title: Label
+var upgrade_sub: Label
+var upgrade_footer: Label
+var card_row: HBoxContainer
+var cards: Array[PanelContainer] = []
+var card_hover := -1
+var card_style: StyleBoxFlat
+var card_hi_style: StyleBoxFlat
 var result_panel: Control
 var result_title: Label
 var result_body: Label
+var result_hint: Label
 var copy_button: Button
 
 var subtitle_time := 0.0
@@ -51,12 +114,24 @@ func _ready() -> void:
 	_build_hud()
 	_build_title()
 	_build_pause()
+	_build_upgrade()
 	_build_result()
+
+	# 손 인식 상태는 어느 화면에서나 보이게 맨 위에
+	hand_status = _label("", 17, Color(0.8, 0.85, 1.0))
+	hand_status.anchor_left = 1.0
+	hand_status.anchor_right = 1.0
+	hand_status.offset_left = -520
+	hand_status.offset_right = -18
+	hand_status.offset_top = 14
+	hand_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(hand_status)
 
 	Game.popup.connect(_on_popup)
 	Game.boss_said.connect(_on_boss_said)
 	Game.state_changed.connect(_on_state_changed)
 	Game.player_hurt.connect(_on_player_hurt)
+	Game.upgrade_offered.connect(_on_upgrade_offered)
 	_on_state_changed(Game.state)
 
 
@@ -111,8 +186,23 @@ func _centered_column(parent: Control) -> VBoxContainer:
 	return col
 
 
+func _centered(l: Label) -> Label:
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l
+
+
+func _card_box(bg: Color, border: Color, width: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(width)
+	sb.set_corner_radius_all(14)
+	sb.set_content_margin_all(22)
+	return sb
+
+
 func _build_hud() -> void:
-	# 위: 보스 이름 + 체력 + 대사 자막
+	# 위: 보스 버전 이름 + 체력 + 대사 자막
 	var top := VBoxContainer.new()
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.anchor_left = 0.5
@@ -121,14 +211,11 @@ func _build_hud() -> void:
 	top.offset_right = 340
 	top.offset_top = 12
 	hud_group.add_child(top)
-	boss_name = _label("찻지피티", 24, Color(0.95, 0.9, 1.0))
-	boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_name = _centered(_label("찻지피티", 24, Color(0.95, 0.9, 1.0)))
 	top.add_child(boss_name)
 	boss_bar = _bar(Color(0.9, 0.25, 0.45), Vector2(680, 18))
-	boss_bar.max_value = Game.BOSS_MAX_HP
 	top.add_child(boss_bar)
-	subtitle = _label("", 22)
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle = _centered(_label("", 22))
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	top.add_child(subtitle)
 
@@ -161,88 +248,136 @@ func _build_hud() -> void:
 	gauge_bar.max_value = Game.GAUGE_MAX
 	bl.add_child(gauge_bar)
 
-	# 아래 가운데: 조작 안내
-	var hint := _label(HINT, 16, Color(1, 1, 1, 0.75))
-	hint.anchor_left = 0.0
-	hint.anchor_right = 1.0
-	hint.anchor_top = 1.0
-	hint.anchor_bottom = 1.0
-	hint.offset_top = -34
-	hint.offset_bottom = -8
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud_group.add_child(hint)
+	# 오른쪽 아래: 적용된 프롬프트
+	upgrades_label = _label("", 16, Color(0.75, 1.0, 0.85, 0.9))
+	upgrades_label.anchor_left = 1.0
+	upgrades_label.anchor_right = 1.0
+	upgrades_label.anchor_top = 1.0
+	upgrades_label.anchor_bottom = 1.0
+	upgrades_label.offset_left = -420
+	upgrades_label.offset_right = -18
+	upgrades_label.offset_top = -230
+	upgrades_label.offset_bottom = -44
+	upgrades_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	upgrades_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	hud_group.add_child(upgrades_label)
 
-	# 가운데: 조준점 + 충전 바
-	var cross := Control.new()
-	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross.anchor_left = 0.5
-	cross.anchor_right = 0.5
-	cross.anchor_top = 0.5
-	cross.anchor_bottom = 0.5
-	hud_group.add_child(cross)
-	for r in [Rect2(-1, -11, 2, 7), Rect2(-1, 4, 2, 7), Rect2(-11, -1, 7, 2), Rect2(4, -1, 7, 2), Rect2(-1, -1, 2, 2)]:
-		var c := ColorRect.new()
-		c.color = Color(1, 1, 1, 0.9)
-		c.position = r.position
-		c.size = r.size
-		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cross.add_child(c)
+	# 아래 가운데: 조작 안내 (손 인식이 켜지면 손동작 안내로 바뀜)
+	hint_label = _centered(_label(HINT_MOUSE, 16, Color(1, 1, 1, 0.75)))
+	hint_label.anchor_left = 0.0
+	hint_label.anchor_right = 1.0
+	hint_label.anchor_top = 1.0
+	hint_label.anchor_bottom = 1.0
+	hint_label.offset_top = -34
+	hint_label.offset_bottom = -8
+	hud_group.add_child(hint_label)
+
+	# 조준점 + 충전 바 + 잡기 안내
+	cursor = Cursor.new()
+	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_group.add_child(cursor)
 	charge_bar = _bar(Color(1.0, 0.55, 0.15), Vector2(80, 6))
 	charge_bar.max_value = 1.0
-	charge_bar.position = Vector2(-40, 18)
+	charge_bar.position = Vector2(-40, 40)
 	charge_bar.size = Vector2(80, 6)
-	cross.add_child(charge_bar)
+	cursor.add_child(charge_bar)
+	cursor_label = _label("", 18, Color(0.9, 0.8, 1.0))
+	cursor_label.position = Vector2(40, -13)
+	cursor_label.size = Vector2(320, 26)
+	cursor.add_child(cursor_label)
 
 	# 알림 (화면 위쪽 1/3)
-	popup_label = _label("", 34)
+	popup_label = _centered(_label("", 34))
 	popup_label.anchor_left = 0.0
 	popup_label.anchor_right = 1.0
 	popup_label.anchor_top = 0.3
 	popup_label.anchor_bottom = 0.3
 	popup_label.offset_top = -26
 	popup_label.offset_bottom = 26
-	popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_group.add_child(popup_label)
 
 
 func _build_title() -> void:
-	title_panel = _full_overlay(0.78)
+	title_panel = _full_overlay(0.8)
 	var col := _centered_column(title_panel)
-	var title := _label("찻지피티 슬롭 파괴", 64, Color(0.85, 0.7, 1.0))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(title)
-	var sub := _label("거대 챗봇이 쏟아내는 AI 슬롭을 마법으로 박살내세요", 24)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(sub)
-	col.add_child(_label(" ", 10))
+	col.add_child(_centered(_label("찻지피티 슬롭 파괴", 64, Color(0.85, 0.7, 1.0))))
+	col.add_child(_centered(_label("거대 챗봇이 쏟아내는 AI 슬롭을 마법으로 박살내세요", 24)))
+	col.add_child(_label(" ", 8))
 	var rules := [
-		"· 노골적인 슬롭 (손가락 6개 손, 뭉개진 포스터, 장황한 말풍선, 낚시 썸네일): 보이는 대로 부수기",
-		"· 위장 슬롭: 사람 글·사진처럼 생겼지만 AI 말투. 글을 읽거나 Q(AI 판별)로 확인",
-		"· 사람이 만든 진짜를 부수면 하트 -1",
-		"· 살려 둔 슬롭은 찻지피티가 학습 데이터로 회수해서 체력을 회복합니다",
-		"· 말풍선 탄은 방어막으로 반사! 막 올린 순간에 막으면 퍼펙트 반사",
+		"· AI 슬롭은 부수고, 사람이 만든 진짜는 살려 두세요 (부수면 하트 -1)",
+		"· 슬롭은 잡아서 던지고, 불덩이로 날려 보내세요. 경기장 밖으로 떨어뜨리면 보너스",
+		"· 사진은 진짜와 가짜가 섞여 있어요. 다리 개수, 해 개수... 이상한 곳을 찾거나 AI 판별",
+		"· 찻지피티를 이기면 버전업해서 돌아옵니다. 그 사이에 프롬프트 카드를 하나 고르세요",
 	]
 	for line in rules:
-		col.add_child(_label(line, 20, Color(0.92, 0.92, 0.98)))
-	col.add_child(_label(" ", 10))
-	var hint := _label(HINT, 18, Color(0.75, 0.85, 1.0))
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(hint)
-	col.add_child(_label(" ", 10))
-	start_label = _label("클릭해서 시작", 36, Color(1, 1, 0.6))
-	start_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(_label(line, 21, Color(0.92, 0.92, 0.98)))
+	col.add_child(_label(" ", 8))
+	col.add_child(_centered(_label("마우스:  " + HINT_MOUSE, 16, Color(0.75, 0.85, 1.0))))
+	col.add_child(_centered(_label("손동작:  " + HINT_HAND, 16, Color(1.0, 0.85, 0.65))))
+	col.add_child(_label(" ", 8))
+	start_label = _centered(_label("클릭해서 시작", 36, Color(1, 1, 0.6)))
 	col.add_child(start_label)
 
 
 func _build_pause() -> void:
 	pause_panel = _full_overlay(0.6)
 	var col := _centered_column(pause_panel)
-	var l := _label("일시정지", 56)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(l)
-	var l2 := _label("클릭해서 계속  ·  Esc / P", 26, Color(1, 1, 0.6))
-	l2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(l2)
+	col.add_child(_centered(_label("일시정지", 56)))
+	pause_label = _centered(_label("클릭해서 계속  ·  Esc / P", 26, Color(1, 1, 0.6)))
+	col.add_child(pause_label)
+
+
+func _build_upgrade() -> void:
+	upgrade_panel = _full_overlay(0.84)
+	card_style = _card_box(CARD_BG, CARD_BORDER, 2)
+	card_hi_style = _card_box(CARD_HI_BG, CARD_HI_BORDER, 4)
+	var col := _centered_column(upgrade_panel)
+	col.add_theme_constant_override("separation", 14)
+	upgrade_title = _centered(_label("", 46, Color(1, 0.9, 0.5)))
+	col.add_child(upgrade_title)
+	upgrade_sub = _centered(_label("", 22, Color(0.9, 0.9, 1.0)))
+	col.add_child(upgrade_sub)
+	col.add_child(_label(" ", 6))
+	card_row = HBoxContainer.new()
+	card_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card_row.add_theme_constant_override("separation", 24)
+	card_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(card_row)
+	col.add_child(_label(" ", 6))
+	upgrade_footer = _centered(_label("", 20, Color(1, 1, 0.6)))
+	col.add_child(upgrade_footer)
+
+
+func _make_card(i: int, u: Dictionary) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(330, 230)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_theme_stylebox_override("panel", card_style)
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 10)
+	card.add_child(v)
+	v.add_child(_label("%d   프롬프트" % (i + 1), 17, Color(0.7, 0.65, 0.9)))
+	var prompt := _label("\"%s\"" % u["prompt"], 26, Color(1, 1, 1))
+	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prompt.custom_minimum_size = Vector2(286, 0)
+	v.add_child(prompt)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(spacer)
+	var effect := _label(str(u["effect"]), 19, Color(0.6, 1.0, 0.8))
+	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	effect.custom_minimum_size = Vector2(286, 0)
+	v.add_child(effect)
+	var have := Game.up(u["id"])
+	v.add_child(_label("적용 %d / %d" % [have, int(u["max"])], 15, Color(0.75, 0.75, 0.85)))
+	card.gui_input.connect(_on_card_input.bind(i))
+	card.mouse_entered.connect(func(): card_hover = i)
+	card.mouse_exited.connect(func():
+		if card_hover == i:
+			card_hover = -1)
+	return card
 
 
 func _build_result() -> void:
@@ -252,10 +387,7 @@ func _build_result() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	result_panel.add_child(center)
 	var card := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.12, 0.08, 0.2, 0.96)
-	sb.border_color = Color(0.7, 0.5, 1.0)
-	sb.set_border_width_all(3)
+	var sb := _card_box(Color(0.12, 0.08, 0.2, 0.96), Color(0.7, 0.5, 1.0), 3)
 	sb.set_corner_radius_all(16)
 	sb.set_content_margin_all(28)
 	card.add_theme_stylebox_override("panel", sb)
@@ -263,11 +395,9 @@ func _build_result() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	card.add_child(col)
-	result_title = _label("", 44, Color(1, 0.9, 0.5))
-	result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	result_title = _centered(_label("", 44, Color(1, 0.9, 0.5)))
 	col.add_child(result_title)
-	result_body = _label("", 26)
-	result_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	result_body = _centered(_label("", 25))
 	col.add_child(result_body)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -279,6 +409,8 @@ func _build_result() -> void:
 	var retry := _button("다시 하기")
 	retry.pressed.connect(_on_retry_pressed)
 	buttons.add_child(retry)
+	result_hint = _centered(_label("", 18, Color(0.8, 0.85, 1.0)))
+	col.add_child(result_hint)
 
 
 func _button(text: String) -> Button:
@@ -294,27 +426,31 @@ func _button(text: String) -> Button:
 
 func _process(delta: float) -> void:
 	t += delta
-	if Game.boss != null and is_instance_valid(Game.boss):
-		var hp: float = Game.boss.hp
-		boss_bar.value = hp
-		boss_name.text = "찻지피티   %d / %d" % [ceili(hp), int(Game.BOSS_MAX_HP)]
-	hearts_label.text = "♥".repeat(maxi(0, Game.hearts)) + "♡".repeat(maxi(0, Game.MAX_HEARTS - Game.hearts))
+	var hand_on: bool = Hand.online()
+	var hand_active: bool = Hand.is_active()
+
+	var boss = Game.boss
+	if boss != null and is_instance_valid(boss):
+		boss_bar.max_value = boss.max_hp
+		boss_bar.value = boss.hp
+		boss_name.text = "%s   %d / %d" % [Game.version_name(), ceili(boss.hp), int(boss.max_hp)]
+	hearts_label.text = "♥".repeat(maxi(0, Game.hearts)) + "♡".repeat(maxi(0, Game.max_hearts - Game.hearts))
 	mana_bar.value = Game.mana
 	gauge_bar.value = Game.gauge
+	var regen_key := "엄지 아래" if hand_on else "R"
 	if Game.gauge >= Game.GAUGE_MAX:
-		gauge_label.text = "Regenerate 준비 완료! [R]"
+		gauge_label.text = "Regenerate 준비 완료! [%s]" % regen_key
 		gauge_label.modulate.a = 0.6 + 0.4 * sin(t * 8.0)
 	else:
-		gauge_label.text = "Regenerate [R]"
+		gauge_label.text = "Regenerate [%s]" % regen_key
 		gauge_label.modulate.a = 1.0
 	score_label.text = "점수 %d   ·   슬롭 %d개 박살" % [Game.score, Game.slop_destroyed]
+	hint_label.text = HINT_HAND if hand_on else HINT_MOUSE
 
-	var charge := 0.0
-	if Game.player != null and is_instance_valid(Game.player) and Game.player.caster != null:
-		if Game.player.caster.charging:
-			charge = Game.player.caster.charge
-	charge_bar.visible = charge > 0.0
-	charge_bar.value = charge
+	_update_cursor(hand_active)
+	_update_hand_status(hand_on, hand_active)
+	if Game.state == Game.State.UPGRADE:
+		_update_cards(hand_active)
 
 	popup_time = maxf(0.0, popup_time - delta)
 	popup_label.modulate.a = clampf(popup_time, 0.0, 1.0)
@@ -322,7 +458,86 @@ func _process(delta: float) -> void:
 	subtitle.modulate.a = clampf(subtitle_time, 0.0, 1.0)
 	hurt = maxf(0.0, hurt - delta * 2.5)
 	hurt_rect.color = Color(1, 0, 0, hurt * 0.35)
-	start_label.modulate.a = 0.55 + 0.45 * sin(t * 4.0)
+	var blink := 0.55 + 0.45 * sin(t * 4.0)
+	start_label.modulate.a = blink
+	upgrade_footer.modulate.a = 0.7 + 0.3 * sin(t * 4.0)
+	start_label.text = "클릭 또는 엄지 위로 시작" if hand_on else "클릭해서 시작"
+	pause_label.text = "클릭 또는 엄지 위로 계속  ·  Esc / P" if hand_on else "클릭해서 계속  ·  Esc / P"
+
+
+func _update_cursor(hand_active: bool) -> void:
+	var player = Game.player
+	var caster = null
+	if player != null and is_instance_valid(player):
+		cursor.position = player.aim_screen_point()
+		caster = player.caster
+	else:
+		cursor.position = root.size * 0.5
+	cursor.t = t
+	cursor.hand_mode = hand_active
+	cursor.color = GESTURE_COLORS.get(Hand.gesture, Color(1, 1, 1, 0.9)) if hand_active else Color(1, 1, 1, 0.9)
+
+	var charge := 0.0
+	var holding := false
+	var can_grab := false
+	if caster != null:
+		if caster.charging:
+			charge = caster.charge
+		holding = caster.held != null
+		can_grab = not holding and caster.grab_candidate != null
+	cursor.holding = holding
+	cursor.grab_ready = can_grab
+	charge_bar.visible = charge > 0.0
+	charge_bar.value = charge
+
+	var text := ""
+	if holding:
+		text = "주먹을 풀면 던지기" if (hand_active and caster.hold_by_hand) else "E 떼면 던지기"
+	elif can_grab:
+		text = "주먹: 잡기" if hand_active else "E: 잡기"
+	elif hand_active:
+		text = Hand.gesture_name()
+	cursor_label.text = text
+	cursor.queue_redraw()
+
+
+func _update_hand_status(hand_on: bool, hand_active: bool) -> void:
+	if not Hand.listening:
+		hand_status.text = "손 인식 불가 (포트 %d 사용 중)" % Hand.PORT
+		hand_status.modulate = Color(1, 0.6, 0.5)
+	elif not hand_on:
+		hand_status.text = "손 인식 꺼짐  ·  H 키로 켜기"
+		hand_status.modulate = Color(1, 1, 1, 0.55)
+	elif not hand_active:
+		hand_status.text = "손 인식 연결됨  ·  카메라에 손을 보여주세요"
+		hand_status.modulate = Color(1, 0.9, 0.6)
+	else:
+		hand_status.text = "손 인식 중" + ("" if Hand.gesture == "None" else "  ·  " + Hand.gesture_name())
+		hand_status.modulate = Color(0.7, 1.0, 0.8)
+
+
+func _update_cards(hand_active: bool) -> void:
+	if Hand.online():
+		upgrade_footer.text = "클릭  ·  1 2 3 키  ·  손을 카드 쪽으로 옮기고 엄지 위"
+	else:
+		upgrade_footer.text = "클릭하거나 1 · 2 · 3 키"
+	var pick := card_hover
+	if hand_active:
+		pick = Game.hand_pick_index()
+	for i in cards.size():
+		var hi := i == pick
+		cards[i].add_theme_stylebox_override("panel", card_hi_style if hi else card_style)
+		cards[i].scale = Vector2.ONE * (1.04 if hi else 1.0)
+		cards[i].pivot_offset = cards[i].size * 0.5
+
+
+func _refresh_upgrade_list() -> void:
+	var lines: Array[String] = []
+	for u in Game.UPGRADES:
+		var n := Game.up(u["id"])
+		if n > 0:
+			lines.append(str(u["effect"]) + ("  x%d" % n if n > 1 else ""))
+	upgrades_label.text = ("적용된 프롬프트\n" + "\n".join(lines)) if not lines.is_empty() else ""
 
 
 # --- 신호 ---
@@ -342,26 +557,51 @@ func _on_player_hurt() -> void:
 	hurt = 1.0
 
 
+func _on_upgrade_offered(choices: Array) -> void:
+	for c in cards:
+		c.queue_free()
+	cards.clear()
+	card_hover = -1
+	for i in choices.size():
+		var card := _make_card(i, choices[i])
+		card_row.add_child(card)
+		cards.append(card)
+	upgrade_title.text = "%s 격파!" % Game.version_name()
+	upgrade_sub.text = "%s(으)로 업데이트되기 전에, 내 마법에 넣을 프롬프트를 하나 고르세요" % Game.version_name(Game.version + 1)
+
+
+func _on_card_input(event: InputEvent, i: int) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+		Game.choose_upgrade(i)
+		get_viewport().set_input_as_handled()
+
+
 func _on_state_changed(state: int) -> void:
 	title_panel.visible = state == Game.State.TITLE
 	pause_panel.visible = state == Game.State.PAUSED
+	upgrade_panel.visible = state == Game.State.UPGRADE
 	result_panel.visible = state == Game.State.RESULT
 	hud_group.visible = state == Game.State.PLAYING or state == Game.State.PAUSED
+	_refresh_upgrade_list()
 	if state == Game.State.RESULT:
 		_fill_result()
 
 
 func _fill_result() -> void:
 	if Game.victory:
-		result_title.text = "찻지피티 격파!"
+		result_title.text = "찻지피티 전 버전 격파!"
 	else:
 		result_title.text = "슬롭에 파묻혔습니다..."
 	var body := "오늘 슬롭 %d개 박살냄\n" % Game.slop_destroyed
 	body += "위장 슬롭 적발 %d개  ·  반사 %d회\n" % [Game.disguised_caught, Game.reflects]
+	body += "장외 %d개  ·  최대 연쇄 x%d\n" % [Game.ring_outs, Game.best_combo]
 	body += "실수로 부순 사람 작품 %d개\n" % Game.human_destroyed
-	body += "시간 %s  ·  점수 %d" % [Game.play_time_text(), Game.score]
+	var reached := Game.version_name(Game.LAST_VERSION) if Game.victory else Game.version_name()
+	body += "%s  ·  %s  ·  점수 %d" % [reached, Game.play_time_text(), Game.score]
 	result_body.text = body
 	copy_button.text = "결과 복사"
+	result_hint.text = "엄지 위 = 다시 하기" if Hand.online() else ""
 
 
 func _on_copy_pressed() -> void:

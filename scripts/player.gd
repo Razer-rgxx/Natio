@@ -1,5 +1,6 @@
 extends CharacterBody3D
 ## 1인칭 마법사. 이동/시점/대시/피격만 맡고, 마법은 spell_caster.gd가 맡는다.
+## 손동작 인식이 켜져 있으면 손 위치가 조준점이 되고, 손을 화면 끝으로 가져가면 시점이 돈다.
 
 const SpellCaster := preload("res://scripts/spell_caster.gd")
 
@@ -15,6 +16,9 @@ const MOUSE_SENS := 0.0025
 const ARENA_RADIUS := 18.5
 const EYE_HEIGHT := 1.6
 const HIT_INVULN := 1.1
+const HAND_EDGE := 0.12        # 손이 화면 양 끝 이 비율 안으로 가면 시점이 돈다
+const HAND_TURN_SPEED := 2.4   # rad/s
+const HAND_PITCH_SPEED := 1.2
 
 var head: Node3D
 var camera: Camera3D
@@ -64,8 +68,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not Game.is_playing():
 		return
-	yaw -= mm.relative.x * MOUSE_SENS
-	pitch = clampf(pitch - mm.relative.y * MOUSE_SENS, -1.4, 1.4)
+	_look(-mm.relative.x * MOUSE_SENS, -mm.relative.y * MOUSE_SENS)
+
+
+func _look(d_yaw: float, d_pitch: float) -> void:
+	yaw += d_yaw
+	pitch = clampf(pitch + d_pitch, -1.4, 1.4)
 	rotation.y = yaw
 	head.rotation.x = pitch
 
@@ -133,12 +141,39 @@ func _process(delta: float) -> void:
 		camera.v_offset = 0.0
 	var target_fov: float = 92.0 if dash_time > 0.0 else 80.0
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 10.0))
+	# 손을 화면 끝으로 가져가면 그쪽으로 시점이 돈다
+	if _hand_aiming():
+		var uv: Vector2 = Hand.screen_uv()
+		var turn := 0.0
+		if uv.x < HAND_EDGE:
+			turn = (HAND_EDGE - uv.x) / HAND_EDGE
+		elif uv.x > 1.0 - HAND_EDGE:
+			turn = -(uv.x - (1.0 - HAND_EDGE)) / HAND_EDGE
+		var tilt := 0.0
+		if uv.y < HAND_EDGE:
+			tilt = (HAND_EDGE - uv.y) / HAND_EDGE
+		elif uv.y > 1.0 - HAND_EDGE:
+			tilt = -(uv.y - (1.0 - HAND_EDGE)) / HAND_EDGE
+		if turn != 0.0 or tilt != 0.0:
+			_look(turn * HAND_TURN_SPEED * delta, tilt * HAND_PITCH_SPEED * delta)
 
 
 # --- 다른 스크립트가 부르는 함수 ---
 
+func _hand_aiming() -> bool:
+	return Hand.is_active() and Game.is_playing()
+
+
 func chest_position() -> Vector3:
 	return global_position + Vector3(0, 1.2, 0)
+
+
+## 조준점의 화면 좌표 (마우스면 화면 가운데, 손동작이면 손 위치)
+func aim_screen_point() -> Vector2:
+	var size := get_viewport().get_visible_rect().size
+	if _hand_aiming():
+		return Hand.screen_pos(size)
+	return size * 0.5
 
 
 func aim_origin() -> Vector3:
@@ -146,6 +181,8 @@ func aim_origin() -> Vector3:
 
 
 func aim_forward() -> Vector3:
+	if _hand_aiming():
+		return camera.project_ray_normal(aim_screen_point())
 	return -camera.global_transform.basis.z
 
 

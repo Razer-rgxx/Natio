@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="140" viewBox="0 0 160 140">
+<defs><clipPath id="c1"><path d="M38,8 H122 A32,32 0 0,1 154,40 V70 A32,32 0 0,1 122,102 H66 L20,134 L34,102 H38 A32,32 0 0,1 6,70 V40 A32,32 0 0,1 38,8 Z"/></clipPath></defs>
+<g>
+<path d="M38,8 H122 A32,32 0 0,1 154,40 V70 A32,32 0 0,1 122,102 H66 L20,134 L34,102 H38 A32,32 0 0,1 6,70 V40 A32,32 0 0,1 38,8 Z" fill="#d9d4e6"/>
+<g clip-path="url(#c1)">
+<path d="M38,8 H122 A32,32 0 0,1 154,40 V70 A32,32 0 0,1 122,102 H66 L20,134 L34,102 H38 A32,32 0 0,1 6,70 V40 A32,32 0 0,1 38,8 Z" fill="#fbfaf7" transform="translate(-10,-10)"/>
+</g>
+<path d="M38,8 H122 A32,32 0 0,1 154,40 V70 A32,32 0 0,1 122,102 H66 L20,134 L34,102 H38 A32,32 0 0,1 6,70 V40 A32,32 0 0,1 38,8 Z" fill="none" stroke="#2b2220" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<path d="M40,55 A10,10 0 1,0 60,55 A10,10 0 1,0 40,55 Z" fill="#6a5bd0"/>
+<path d="M70,55 A10,10 0 1,0 90,55 A10,10 0 1,0 70,55 Z" fill="#6a5bd0"/>
+<path d="M100,55 A10,10 0 1,0 120,55 A10,10 0 1,0 100,55 Z" fill="#6a5bd0"/>
+</svg>
