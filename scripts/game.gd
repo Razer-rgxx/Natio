@@ -107,7 +107,10 @@ var offer: Array = []
 var combo := 0
 var combo_time := -10.0
 
-var font: Font
+## 글꼴: 사람(플레이어) 쪽은 손으로 쓴 느낌, 찻지피티(AI) 쪽은 매끈한 기본 글꼴.
+var font: Font        # 화면 글자 (도현체: 손으로 칠한 간판 느낌)
+var font_hand: Font   # 제목·큰 알림·도장 (동해독도체: 붓펜으로 휘갈긴 느낌)
+var font_ai: Font     # 찻지피티 창, 찻지피티 대사, 슬롭 속 글자 (Pretendard)
 ## 씬이 새로 열릴 때마다 main.gd가 채워 넣는다.
 var player = null
 var boss = null
@@ -122,7 +125,13 @@ var _alarm_t := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	font = load("res://assets/fonts/Pretendard-Bold.otf") as Font
+	font_ai = load("res://assets/fonts/Pretendard-Bold.otf") as Font
+	font = load("res://assets/fonts/DoHyeon-Regular.ttf") as Font
+	font_hand = load("res://assets/fonts/EastSeaDokdo-Regular.ttf") as Font
+	# 도현체·동해독도체에 없는 기호(가운뎃점, 체크 등)는 Pretendard에서 빌려 온다
+	for f in [font, font_hand]:
+		if f is FontFile:
+			(f as FontFile).fallbacks = [font_ai]
 	_setup_input()
 
 
@@ -182,6 +191,19 @@ func is_playing() -> bool:
 
 func time_in_state() -> float:
 	return state_time
+
+
+## 한글은 기본으로 글자 사이 어디서든 줄이 바뀐다("보관함\n으로"). 띄어쓰기에서만 바뀌도록
+## 붙어 있는 글자 사이에 보이지 않는 WORD JOINER(U+2060)를 넣는다. 화면에 보여 줄 때만 쓴다.
+static func keep_words(s: String) -> String:
+	var out := PackedStringArray()
+	var n := s.length()
+	for i in n:
+		var c := s[i]
+		out.append(c)
+		if i + 1 < n and c != " " and c != "\n" and s[i + 1] != " " and s[i + 1] != "\n":
+			out.append(String.chr(0x2060))
+	return "".join(out)
 
 
 func version_name(v := -1) -> String:
@@ -553,10 +575,10 @@ func play_time_text() -> String:
 ## 결과 카드 텍스트 (복사 버튼용)
 func result_text() -> String:
 	var t := "[찻지피티 슬롭 파괴]\n"
-	t += "슬롭 %d장 박살 · 사람 작품 %d점 구출\n" % [slop_destroyed, rescued]
-	t += "가짜 사진 적발 %d · 한 방 최대 %d장 · 최대 연쇄 x%d\n" % [disguised_caught, biggest_blast, best_combo]
+	t += "슬롭 %d장 박살, 사람 작품 %d점 구출\n" % [slop_destroyed, rescued]
+	t += "가짜 사진 적발 %d장, 한 방에 최대 %d장, 최대 %d 연쇄\n" % [disguised_caught, biggest_blast, best_combo]
 	if human_destroyed > 0 or fakes_archived > 0:
-		t += "실수: 진짜를 부숨 %d · 가짜를 보관 %d\n" % [human_destroyed, fakes_archived]
+		t += "실수: 진짜를 %d번 부수고, 가짜를 %d번 보관함\n" % [human_destroyed, fakes_archived]
 	if victory:
 		t += "결과: %s까지 전부 격파 (%s)\n" % [version_name(LAST_VERSION), play_time_text()]
 	else:

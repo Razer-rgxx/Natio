@@ -182,8 +182,8 @@ static func build(s) -> void:
 	# AI 판별로 드러나는 도장. 평소엔 숨겨 둔다.
 	var is_fake: bool = s.category == Game.Cat.DISGUISED
 	# 사진이 더미에 누워 있어도 읽히게 화면을 바라보는 도장
-	var stamp := Fx.label(s.visual, "AI 생성" if is_fake else "사람이 만듦 ✓", 96 if is_fake else 72,
-		Color(1.0, 0.15, 0.15) if is_fake else Color(0.15, 0.7, 0.3), Vector3(0, 0, 0.05), true)
+	var stamp := Fx.label(s.visual, "AI 생성" if is_fake else "사람이 만듦", 124 if is_fake else 100,
+		Color(1.0, 0.15, 0.15) if is_fake else Color(0.15, 0.7, 0.3), Vector3(0, 0, 0.05), true, 0.0, Game.font_hand)
 	stamp.outline_size = 20
 	stamp.outline_modulate = Color(1, 1, 1, 1)
 	stamp.no_depth_test = true

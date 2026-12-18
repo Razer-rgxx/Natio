@@ -31,7 +31,7 @@ window/stretch/aspect="expand"
 
 [gui]
 
-theme/custom_font="res://assets/fonts/Pretendard-Bold.otf"
+theme/custom_font="res://assets/fonts/DoHyeon-Regular.ttf"
 
 [physics]
 

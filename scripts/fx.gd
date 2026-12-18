@@ -79,11 +79,12 @@ static func mesh(parent: Node, m: Mesh, material: Material, pos := Vector3.ZERO)
 	return mi
 
 
-## 3D 글자. Godot 기본 폰트엔 한글이 없어서 항상 Pretendard를 넣어 준다.
-static func label(parent: Node, text: String, size: int, color: Color, pos := Vector3.ZERO, billboard := false, width := 0.0) -> Label3D:
+## 3D 글자. Godot 기본 폰트엔 한글이 없어서 항상 글꼴을 넣어 준다.
+## 따로 안 주면 찻지피티 쪽 매끈한 글꼴(Game.font_ai). 사람 쪽 글자는 Game.font / Game.font_hand를 넘긴다.
+static func label(parent: Node, text: String, size: int, color: Color, pos := Vector3.ZERO, billboard := false, width := 0.0, font: Font = null) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
-	l.font = Game.font
+	l.font = font if font != null else Game.font_ai
 	l.font_size = size
 	l.pixel_size = 0.004
 	l.modulate = color
@@ -92,6 +93,7 @@ static func label(parent: Node, text: String, size: int, color: Color, pos := Ve
 	if billboard:
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	if width > 0.0:
+		l.text = Game.keep_words(text)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.width = width
 	parent.add_child(l)

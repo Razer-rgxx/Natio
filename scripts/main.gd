@@ -114,8 +114,8 @@ func _build_gallery() -> void:
 	var trim := Fx.mat(Color(1.0, 0.82, 0.4), 1.6)
 	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9, GALLERY_Z))
 	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9 + h, GALLERY_Z))
-	var title := Fx.label(gallery, "사람 작품 보관함", 150, Color(1.0, 0.88, 0.55),
-		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1))
+	var title := Fx.label(gallery, "사람 작품 보관함", 240, Color(1.0, 0.88, 0.55),
+		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1), false, 0.0, Game.font_hand)
 	title.rotation.y = PI
 	title.pixel_size = 0.006
 	title.outline_size = 18

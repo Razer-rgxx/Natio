@@ -28,6 +28,8 @@ const NAMES := {
 
 var udp := PacketPeerUDP.new()
 var listening := false
+## 웹판(브라우저)에는 UDP도 트래커 실행도 없어서 손 인식을 끈다. 마우스로만 한다.
+var web := OS.has_feature("web")
 var packets := 0
 var hand_seen := false
 var gesture := "None"
@@ -45,6 +47,8 @@ var _cand_count := 0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if web:
+		return
 	var err := udp.bind(PORT, "127.0.0.1")
 	listening = err == OK
 	if not listening:
@@ -138,6 +142,9 @@ func _set_gesture(g: String) -> void:
 # --- 트래커 실행 (H 키) ---
 
 func launch_tracker() -> void:
+	if web:
+		Game.popup.emit("웹판은 마우스로 해요. 손동작은 PC판(Godot)에서 돼요", Color(0.8, 0.85, 1.0))
+		return
 	if online():
 		Game.popup.emit("손 인식은 이미 켜져 있어요", Color(0.6, 1.0, 0.8))
 		return
