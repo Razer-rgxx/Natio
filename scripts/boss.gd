@@ -15,7 +15,8 @@ enum { IDLE, TELL, VOLLEY, SLAM_UP, SLAM_AIM, SLAM_FALL, SLAM_LAND, SLAM_BACK, S
 
 const SIZE := Vector2(168, 100)
 const TITLE_H := 14.0
-const X_SIZE := Vector2(13, 11)
+const X_SIZE := Vector2(15, 13)
+const GIFT_BTN := Rect2(-34, 22, 68, 16)      # 본문의 "받기 ▶" (창 기준)
 ## X 버튼이 있을 수 있는 자리 (창 기준). 0번이 원래 자리
 const X_SLOTS := [Vector2(75, -42), Vector2(-75, -42), Vector2(75, 41), Vector2(-75, 41), Vector2(20, -42)]
 const HOME_Y := 118.0
@@ -46,6 +47,9 @@ var volley_left := 0
 var volley_cd := 0.0
 var boost_t := 0.0
 var open_k := 1.0
+var recoil := Vector2.ZERO      # 맞으면 창이 맞은 반대쪽으로 밀렸다가 돌아온다 (그림만)
+var gift_cd := 0.0              # "받기 ▶"를 누른 뒤 다시 누를 수 있을 때까지
+var gift_msg := ""
 var priority := 9
 var hitbox: Area2D
 var x_area: Area2D
@@ -78,12 +82,28 @@ func _ready() -> void:
 	x_area.monitoring = false
 	var xs := CollisionShape2D.new()
 	var xr := RectangleShape2D.new()
-	xr.size = X_SIZE + Vector2(4, 4)
+	xr.size = X_SIZE + Vector2(8, 8)
 	xs.shape = xr
 	x_area.add_child(xs)
 	x_area.set_meta("press_target", self)
 	add_child(x_area)
 	x_area.position = X_SLOTS[0]
+	# "받기 ▶" 버튼도 누를 수 있다
+	var gift_area := Area2D.new()
+	gift_area.collision_layer = Game.L_POINTER
+	gift_area.collision_mask = 0
+	gift_area.monitoring = false
+	var gs := CollisionShape2D.new()
+	var gr := RectangleShape2D.new()
+	gr.size = GIFT_BTN.size + Vector2(4, 4)
+	gs.shape = gr
+	gift_area.add_child(gs)
+	gift_area.position = GIFT_BTN.get_center()
+	var gb := GiftButton.new()
+	gb.boss = self
+	gift_area.add_child(gb)
+	gift_area.set_meta("press_target", gb)
+	add_child(gift_area)
 	global_position = Vector2(Game.W * 0.5, HOME_Y)
 
 
@@ -94,6 +114,8 @@ func is_open() -> bool:
 func _physics_process(delta: float) -> void:
 	st += delta
 	flash = maxf(0.0, flash - delta)
+	recoil = recoil.lerp(Vector2.ZERO, minf(1.0, delta * 14.0))
+	gift_cd = maxf(0.0, gift_cd - delta)
 	if enraged > 0.0:
 		enraged -= delta
 	if state != STUN:
@@ -305,7 +327,7 @@ func _fire() -> void:
 func _slam_fall(delta: float) -> void:
 	fall_v = minf(fall_v + 2400.0 * delta, 900.0)
 	var ny := global_position.y + fall_v * delta
-	var bottom_limit := Game.FLOOR_Y - SIZE.y * 0.5
+	var bottom_limit := Game.floor_y - SIZE.y * 0.5
 	var landed := false
 	if ny >= bottom_limit:
 		ny = bottom_limit
@@ -317,15 +339,18 @@ func _slam_fall(delta: float) -> void:
 		stun += Game.BLOCK_STUN
 		Game.say("?!")
 		Sfx.play("clang")
+		Sfx.play("thud", -2.0, 0.8)
 		Game.hitstop(0.08, 0.05)
+		recoil = Vector2(0, -8)
 		if Game.fx:
-			Game.fx.shake(5.0)
+			Game.fx.shake(6.0, Vector2.DOWN)
 			Game.fx.burst(at, Game.LINE, 12, 160.0)
 		_go(SLAM_BACK)
 		if stun >= Game.STUN_MAX:
 			_stun()
 		return
 	global_position.y = ny
+	_crush_popups_under()
 	if not slam_hit and is_instance_valid(Game.player):
 		var r := Rect2(global_position - SIZE * 0.5, SIZE)
 		if r.intersects(Game.player.hurt_rect()):
@@ -333,14 +358,25 @@ func _slam_fall(delta: float) -> void:
 	if landed:
 		_go(SLAM_LAND)
 		Sfx.play("slam")
+		Game.hitstop(0.05, 0.1)
 		if Game.fx:
-			Game.fx.shake(6.0)
-			Game.fx.burst(Vector2(global_position.x - SIZE.x * 0.5, Game.FLOOR_Y), Game.LINE, 8, 120.0)
-			Game.fx.burst(Vector2(global_position.x + SIZE.x * 0.5, Game.FLOOR_Y), Game.LINE, 8, 120.0)
+			Game.fx.impact(Vector2(global_position.x, Game.floor_y), SIZE.x * 1.6, 14.0)
+			Game.fx.shake(8.0, Vector2.DOWN)
+			Game.fx.burst(Vector2(global_position.x - SIZE.x * 0.5, Game.floor_y), Game.LINE, 8, 120.0)
+			Game.fx.burst(Vector2(global_position.x + SIZE.x * 0.5, Game.floor_y), Game.LINE, 8, 120.0)
+		Game.floor_bump = 4.0
 		# 바닥에 있던 것들이 들썩인다
 		for b in get_tree().get_nodes_in_group("ui_body"):
-			if b is RigidBody2D and not b.freeze and absf(b.global_position.x - global_position.x) < 160.0 and b.global_position.y > Game.FLOOR_Y - 60.0:
+			if b is RigidBody2D and not b.freeze and absf(b.global_position.x - global_position.x) < 160.0 and b.global_position.y > Game.floor_y - 60.0:
 				b.linear_velocity += Vector2(signf(b.global_position.x - global_position.x) * 60.0, -200.0)
+
+
+## 내려찍다가 자기가 띄운 팝업을 깔아뭉갠다 (광고 수익이 날아간다)
+func _crush_popups_under() -> void:
+	var r := Rect2(global_position - SIZE * 0.5, SIZE)
+	for p in get_tree().get_nodes_in_group("popup"):
+		if is_instance_valid(p) and not p.crushed and not p.held and r.grow(-4.0).has_point(p.global_position + Vector2(0, -PopupAd.SZ.y * 0.3)):
+			p.crush("자기 광고 깔아뭉갬")
 
 
 ## 떨어지는 창 바로 아래에 막을 수 있는 UI(체력바, 일시정지 창)가 있나
@@ -426,6 +462,9 @@ func take_hit(v: int, at: Vector2, stagger: float) -> void:
 	Game.boss_hp = maxi(0, Game.boss_hp - v)
 	Game.stats.dealt += v
 	flash = 0.12
+	var push := (global_position - at)
+	push = push.normalized() if push.length() > 1.0 else Vector2.UP
+	recoil += push * minf(1.5 + v * 0.12, 9.0)
 	if Game.fx:
 		Game.fx.float_text(at + Vector2(0, -10), str(v), Game.ACCENT, v >= 30)
 		Game.fx.debris(at, Game.PINK if v < 25 else Game.LINE, clampi(v / 6, 2, 10), 130.0)
@@ -433,7 +472,7 @@ func take_hit(v: int, at: Vector2, stagger: float) -> void:
 	if v >= 25:
 		Game.hitstop(0.07, 0.05)
 		if Game.fx:
-			Game.fx.shake(minf(2.0 + v * 0.06, 7.0))
+			Game.fx.shake(minf(2.0 + v * 0.06, 7.0), -push)
 	if Game.boss_hp <= 0:
 		_die()
 		return
@@ -556,14 +595,62 @@ func _update_x(delta: float) -> void:
 func press(point: Vector2, button: int) -> int:
 	if button != MOUSE_BUTTON_LEFT or not is_open():
 		return 0
-	if _x_rect_global().grow(2.0).has_point(point):
+	if _x_rect_global().grow(4.0).has_point(point):
 		_close()
 		return 1
 	return 0
 
 
 func is_button_at(point: Vector2) -> bool:
-	return is_open() and _x_rect_global().grow(2.0).has_point(point)
+	return is_open() and _x_rect_global().grow(4.0).has_point(point)
+
+
+## "받기 ▶" 버튼만 따로 누르는 곳. X와 달리 우선순위가 낮아서 위에 겹친 팝업·체력바가 먼저 잡힌다
+class GiftButton extends Node2D:
+	var boss
+	var priority := 0
+
+	func press(point: Vector2, button: int) -> int:
+		if button == MOUSE_BUTTON_LEFT and boss._gift_at(point):
+			boss._gift()
+			return 1
+		return 0
+
+	func is_button_at(point: Vector2) -> bool:
+		return boss._gift_at(point)
+
+
+# --- "받기 ▶" ---
+
+## 본문에 받기 버튼이 보이는 때 (평소 모습일 때만)
+func _gift_visible() -> bool:
+	return state == IDLE or state == SLAM_LAND or state == SLAM_BACK
+
+
+func _gift_at(point: Vector2) -> bool:
+	if not _gift_visible() or gift_cd > 0.0 or Game.state != Game.State.PLAYING:
+		return false
+	return Rect2(global_position + GIFT_BTN.position, GIFT_BTN.size).grow(2.0).has_point(point)
+
+
+## 받기를 누르면: 대개는 광고가 더 쏟아지고, 가끔은 진짜 선물(체력)이 나온다
+func _gift() -> void:
+	gift_cd = 5.0
+	var at := global_position + GIFT_BTN.get_center()
+	Game.stats.gifts += 1
+	if randf() < 0.25:
+		gift_msg = "진짜 선물?!"
+		Game.heal(Game.GIFT_HEAL)
+		Sfx.play("revive", -2.0)
+		if Game.fx:
+			Game.fx.float_text(at + Vector2(0, -12), "체력 +%d" % Game.GIFT_HEAL, Game.GREEN, true)
+		Game.say("어... 이건 진짜였네요")
+	else:
+		gift_msg = "선물: 광고 2개"
+		Sfx.play("fanfare", -4.0, 1.2)
+		for i in 2:
+			Game.main.spawn_popup(at + Vector2(-30.0 + i * 60.0, 30.0), Vector2(-90.0 + i * 180.0, 120.0))
+		Game.say("선물 받으셨습니다!! (광고)")
 
 
 # --- 그리기 ---
@@ -587,10 +674,14 @@ func _draw() -> void:
 		if ring.get("howl", false):
 			c = Color(Game.RED, 0.8)
 		draw_arc(Vector2.ZERO, ring.r, 0.0, TAU, 72, c, 2.0)
-	# 내려찍기 예고: 바닥에 빨간 줄
+	# 내려찍기 예고: 떨어질 자리에 창 잔상 + 바닥에 빨간 줄
 	if state == SLAM_AIM or state == SLAM_UP:
+		var fy := Game.floor_y - global_position.y
+		var ghost := Rect2(Vector2(-SIZE.x * 0.5, fy - SIZE.y), SIZE)
+		var ga := 0.12 + 0.18 * (clampf(st / 0.95, 0.0, 1.0) if state == SLAM_AIM else 0.0)
+		draw_rect(ghost, Color(Game.RED, ga * 0.5))
+		Px.dashed(self, ghost, Color(Game.RED, ga + 0.25), 4.0)
 		if int(st * 10.0) % 2 == 0:
-			var fy := Game.FLOOR_Y - global_position.y
 			for i in 8:
 				draw_rect(Rect2(-SIZE.x * 0.5 + i * SIZE.x / 8.0, fy - 3.0, SIZE.x / 16.0, 3.0), Game.RED)
 	if open_k <= 0.01:
@@ -604,7 +695,8 @@ func _draw() -> void:
 	if tk > 0.0:
 		var amp := roundf(1.0 + tk * 2.0)
 		jit = Vector2(randi_range(-1, 1), randi_range(-1, 1)) * amp
-	draw_set_transform(jit, 0.0, Vector2(open_k, open_k))
+	var open_s := open_k if state == CLOSED or state == DEAD else Px.pop_scale(open_k)
+	draw_set_transform(jit + recoil.round(), 0.0, Vector2(open_s, open_s))
 	var r := Rect2(-SIZE * 0.5, SIZE)
 	var stunned := state == STUN
 	# 몸통 윤곽: 평소엔 분홍 후광, 응답 없을 때는 노랗게 (지금 때려!)
@@ -622,7 +714,7 @@ func _draw() -> void:
 	Px.notched(self, grille, 1.0, (Game.PINK if int(Game.now * 14.0) % 2 == 0 else Game.RED) if lit else Color(0.3, 0.25, 0.4))
 	for i in 3:
 		draw_rect(Rect2(grille.position.x + 5.0 + i * 7.0, grille.position.y + 2.0, 4, 2), Color(0, 0, 0, 0.55))
-	Px.frame(self, r, Game.RED if warn else Game.LINE, Color(0.11, 0.08, 0.17), 2.0, Vector2(3, 3))
+	Px.frame(self, r, Game.RED if warn else Game.LINE, Color(0.11, 0.08, 0.17), 2.0, Vector2(5, 5))
 	# 제목줄
 	var tb := Rect2(r.position + Vector2(2, 2), Vector2(SIZE.x - 4.0, TITLE_H))
 	var tcol := Game.PINK
@@ -658,9 +750,14 @@ func _draw() -> void:
 			Px.text_center(self, Vector2(cx, by + 12), "★ 축하합니다 ★", 12, Game.ACCENT if blink else Game.PINK, Game.font_bold)
 			Px.text_center(self, Vector2(cx, by + 29), "999번째 방문자님!", 12, Game.TEXT, Game.font)
 			Px.text_center(self, Vector2(cx, by + 44), "선물 받아 가세요", 10, Game.DIM, Game.font_small)
-			var btn := Rect2(-34, by + 54, 68, 16)
-			Px.notched(self, btn, 1.0, Game.ACCENT)
-			Px.text_center(self, btn.get_center(), "받기 ▶", 10, Game.BG, Game.font_small)
+			var btn := GIFT_BTN
+			if gift_cd > 0.0:
+				Px.notched(self, btn, 1.0, Color(0.3, 0.25, 0.4))
+				Px.text_center(self, btn.get_center(), gift_msg if gift_cd > 3.0 else "받는 중...", 10, Game.DIM, Game.font_small)
+			else:
+				var hov := is_instance_valid(Game.hand) and _gift_at(Game.hand.mouse)
+				Px.notched(self, btn.grow(1.0) if hov else btn, 1.0, Game.TEXT if hov else Game.ACCENT)
+				Px.text_center(self, btn.get_center(), "받기 ▶", 10, Game.BG, Game.font_small)
 	# X 버튼
 	var xr := _x_rect_local()
 	Px.notched(self, xr, 1.0, Game.ACCENT if stunned else (Game.RED if warn else Game.LINE))

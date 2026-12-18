@@ -89,7 +89,7 @@ func _exit_tree() -> void:
 
 func _draw() -> void:
 	var r := rect()
-	Px.frame(self, r, Game.LINE, Color(0.16, 0.15, 0.2, 0.97), 2.0, shadow_off(3.0))
+	Px.frame(self, r, Game.LINE, Color(0.16, 0.15, 0.2, 0.97), 2.0, shadow_off(4.0))
 	var tb := Rect2(r.position + Vector2(2, 2), Vector2(SZ.x - 4.0, 13))
 	draw_rect(tb, Game.LINE)
 	Px.text(self, tb.position + Vector2(4, 1), "일시정지", 10, Game.BG, Game.font_small)

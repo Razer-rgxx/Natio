@@ -54,6 +54,10 @@ const THROW_MIN := 220.0        # 이보다 빠르게 놓으면 "던졌다" (광
 const THROW_MAX := 1000.0
 const ARMED_TIME := 2.5         # 던진 뒤 이 시간 안에 맞아야 들어간다
 const CLOSE_DMG := 120          # 광고창 X를 누르면
+const CRUSH_DMG := 15           # 광고 팝업이 박살 나거나 휴지통에 들어가면 (광고 수익이 날아감)
+const CRUSH_SPEED := 240.0      # 이보다 세게 찍어야 팝업이 박살 난다
+const GIFT_HEAL := 12
+const BLOCKER_DMG := 40         # 화면 끝에 낀 "광고 차단기.exe"를 뽑아내면           # 광고창 "받기 ▶"가 진짜 선물일 때
 const TEAR_DMG := 25            # 광고 체력바 끝을 잡아 찢으면
 const TEAR_COOLDOWN := 8.0
 const ALARM_EVERY := 30.0       # 시계가 이 초마다 알람을 울리고 팝업을 내보낸다
@@ -92,6 +96,8 @@ var hints_done := {}            # 이미 해 본 동작 (그 안내 그림은 �
 var hint_count := {}            # 이번에 켠 뒤로 안내가 뜬 횟수
 var skip_hints := false         # 자동 테스트용
 var new_best := false
+var floor_y := FLOOR_Y          # 지금 바닥(작업 표시줄 윗면) 높이. 업데이트 중엔 올라온다
+var floor_bump := 0.0           # 무거운 게 떨어져 작업 표시줄이 눌린 정도 (그림만)
 
 ## 글꼴 (크기는 배수로만: 갈무리11 = 12, 24, 36 / 갈무리9 = 10, 20)
 var font: Font
@@ -124,6 +130,8 @@ func _ready() -> void:
 
 
 func reset() -> void:
+	floor_y = FLOOR_Y
+	floor_bump = 0.0
 	hp = HP_MAX
 	boss_hp = BOSS_HP
 	play_time = 0.0
@@ -135,7 +143,7 @@ func reset() -> void:
 	new_best = false
 	stats = {
 		"dealt": 0, "caught": 0, "hits": 0, "blocks": 0, "ripped": 0, "reattached": 0,
-		"closes": 0, "tears": 0, "taken": 0, "kicks": 0,
+		"closes": 0, "tears": 0, "taken": 0, "kicks": 0, "crushed": 0, "trashed": 0, "gifts": 0,
 	}
 
 
@@ -222,7 +230,7 @@ func _start_dying() -> void:
 	dying_time = 0.0
 	say("다음에 또 만나요 ^^")
 	Sfx.play("game_over")
-	show_hint("over", player, "Shift", Vector2(0, -26), func(): return revives > 0, func(): return state == State.DYING)
+	show_hint("over", player, "Shift", Vector2(0, -32), func(): return revives > 0, func(): return state == State.DYING)
 	hitstop(0.35, 0.25)
 	main.spawn_letters(pow(OVER_SPEEDUP, revives))
 

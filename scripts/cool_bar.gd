@@ -56,7 +56,7 @@ func press(point: Vector2, button: int) -> int:
 func hold_to(mouse: Vector2, delta: float) -> void:
 	var target := mouse + grab_off
 	target.x = clampf(target.x, SIZE.x * 0.5, Game.W - SIZE.x * 0.5)
-	target.y = clampf(target.y, 40.0, Game.FLOOR_Y - 4.0)
+	target.y = clampf(target.y, 40.0, Game.floor_y - 4.0)
 	global_position = global_position.move_toward(target, LIFT_SPEED * delta)
 
 

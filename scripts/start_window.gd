@@ -51,7 +51,7 @@ func press(point: Vector2, button: int) -> int:
 
 func _draw() -> void:
 	var r := rect()
-	Px.frame(self, r, Game.LINE, Color(0.11, 0.08, 0.17, 0.97), 2.0, shadow_off(3.0))
+	Px.frame(self, r, Game.LINE, Color(0.11, 0.08, 0.17, 0.97), 2.0, shadow_off(4.0))
 	var tb := Rect2(r.position + Vector2(2, 2), Vector2(SZ.x - 4.0, 12))
 	draw_rect(tb, Game.LINE)
 	Px.text(self, tb.position + Vector2(4, 1), "새 창", 10, Game.BG, Game.font_small)

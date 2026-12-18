@@ -3,10 +3,12 @@ extends UiBody
 ## 광고창이 띄우는 작은 팝업 (시계 알람으로도 뜬다). 공중에 둥둥 떠서 시야를 가리고, 던진 숫자와 총알을 막아 버린다.
 ## X는 가짜일 때가 많다: 누르면 팝업이 하나 더 생긴다. 진짜로 닫히는 건 아래 "오늘 하루 보지 않기".
 ## 집어서 방패로 쓰거나 광고창에 던지면 들어간다. 한 번 잡으면 그때부터는 중력을 받는다.
+## 창 겹치기: 다른 창(체력바, 팝업, 일시정지 창 ...)으로 세게 찍으면 박살 나고, 광고 수익이 날아가서 광고창이 깎인다.
+## 휴지통 아이콘에 던져 넣어도 지워진다(같이 깎인다). 광고창 내려찍기에 깔려도 박살 난다.
 
 const SZ := Vector2(112, 52)
 const TEXTS := ["무료 쿠폰 도착", "님 당첨!!", "지금 클릭", "1+1 마감 임박", "앱에서 보기", "알림 허용 ▶", "회원님만 특가", "오늘만 이 가격"]
-const X_RECT := Rect2(43, -24, 10, 9)
+const X_RECT := Rect2(41, -25, 13, 11)
 const SKIP_RECT := Rect2(-52, 12, 104, 11)   # □ 오늘 하루 보지 않기
 const MAX_POPUPS := 6
 
@@ -16,6 +18,7 @@ var floating := true
 var open_k := 0.0
 var fake_x := true
 var checked := 0.0
+var crushed := false
 
 
 func _ready() -> void:
@@ -32,11 +35,13 @@ func _ready() -> void:
 	msg = TEXTS.pick_random()
 	bob = randf() * TAU
 	fake_x = randf() < 0.65
+	if not floating:
+		_fall()
 
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	open_k = minf(1.0, open_k + delta * 6.0)
+	open_k = minf(1.0, open_k + delta * 4.5)
 	if checked > 0.0:
 		checked -= delta
 		if checked <= 0.0:
@@ -50,15 +55,70 @@ func _physics_process(delta: float) -> void:
 
 func _on_grab() -> void:
 	if floating:
-		floating = false
-		gravity_scale = 0.8
-		linear_damp = 0.1
-		angular_damp = 1.0
+		_fall()
+
+
+## 둥둥 뜨기를 그만두고 떨어지는 보통 물체가 된다
+func _fall() -> void:
+	floating = false
+	gravity_scale = 0.8
+	linear_damp = 0.1
+	angular_damp = 1.0
+
+
+## 창 겹치기: 손에 든 것이나 던진 것이 세게 와서 박으면 박살
+func _on_body_entered(b: Node) -> void:
+	if crushed or not is_instance_valid(b) or not (b is UiBody) or b.is_queued_for_deletion():
+		return
+	var heavy_enough: bool = b.mass >= 0.9 or (b is DmgNumber and b.heavy())
+	if not heavy_enough or not (b.held or b.is_armed()):
+		return
+	var rel: float = (b.prev_vel - prev_vel).length()
+	if rel < Game.CRUSH_SPEED:
+		return
+	crush("광고 박살")
+	# 팝업으로 팝업을 찍으면 둘 다 깨진다
+	if b is PopupAd and not b.crushed:
+		b.crush("")
+
+
+## 박살 (창 겹치기, 내려찍기에 깔림). 광고 수익이 날아가서 광고창이 깎인다
+func crush(label: String) -> void:
+	if crushed:
+		return
+	crushed = true
+	Game.stats.crushed += 1
+	_revenue_hit(label)
+	Game.hitstop(0.05, 0.05)
+	if Game.fx:
+		Game.fx.shake(3.0, Vector2.DOWN)
+	shatter(18)
+
+
+## 휴지통에 들어갔다
+func trash(bin: Vector2) -> void:
+	if crushed:
+		return
+	crushed = true
+	Game.stats.trashed += 1
+	_revenue_hit("휴지통으로 이동")
+	Sfx.play("crunch", -4.0, 1.2)
+	if Game.fx:
+		Game.fx.burst(bin, Game.PINK, 10, 90.0)
+	queue_free()
+
+
+func _revenue_hit(label: String) -> void:
+	var b = Game.boss
+	if label != "" and Game.fx:
+		Game.fx.float_text(global_position + Vector2(0, -22), label, Game.PINK)
+	if is_instance_valid(b) and b.is_open():
+		b.take_hit(Game.CRUSH_DMG, global_position, 8.0)
 
 
 func is_button_at(point: Vector2) -> bool:
 	var lp := to_local(point)
-	return X_RECT.grow(2.0).has_point(lp) or SKIP_RECT.has_point(lp)
+	return X_RECT.grow(3.0).has_point(lp) or SKIP_RECT.has_point(lp)
 
 
 func press(point: Vector2, button: int) -> int:
@@ -68,7 +128,7 @@ func press(point: Vector2, button: int) -> int:
 			checked = 0.18   # 체크 표시가 잠깐 보이고 닫힌다
 			Sfx.play("click")
 		return 1
-	if button == MOUSE_BUTTON_LEFT and X_RECT.grow(2.0).has_point(lp):
+	if button == MOUSE_BUTTON_LEFT and X_RECT.grow(3.0).has_point(lp):
 		if fake_x:
 			_fake_x()
 		else:
@@ -110,9 +170,10 @@ func _after_boss_hit(_boss) -> void:
 
 func _draw() -> void:
 	if open_k < 1.0:
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2(open_k, open_k))
+		var k := Px.pop_scale(open_k)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
 	var r := rect()
-	Px.frame(self, r, Game.LINE, Color(0.12, 0.09, 0.18, 0.97), 2.0, shadow_off(3.0))
+	Px.frame(self, r, Game.LINE, Color(0.12, 0.09, 0.18, 0.97), 2.0, shadow_off(4.0))
 	var tb := Rect2(r.position + Vector2(2, 2), Vector2(SZ.x - 4.0, 11))
 	draw_rect(tb, Game.PINK)
 	Px.text(self, tb.position + Vector2(3, 0), "광고", 10, Game.BG, Game.font_small)

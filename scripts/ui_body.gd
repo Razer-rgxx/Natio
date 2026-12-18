@@ -204,7 +204,23 @@ func _physics_process(delta: float) -> void:
 		idle += delta
 		if idle >= return_after:
 			start_return()
+	# 쿵: 빠르게 떨어지다가 뭔가에 걸려 확 멈췄다
+	if not held and not docked and not freeze and prev_vel.y > 180.0 \
+			and prev_vel.y - linear_velocity.y > prev_vel.y * 0.5 and get_contact_count() > 0:
+		_landed(prev_vel.y)
 	prev_vel = linear_velocity
+
+
+## 떨어져서 부딪힘. 바닥이면 작업 표시줄이 눌리고 먼지가 난다. 무거울수록 크게
+func _landed(speed: float) -> void:
+	var power := mass * speed / 100.0
+	var half_h := (absf(cos(rotation)) * size.y + absf(sin(rotation)) * size.x) * 0.5
+	var bottom := global_position.y + half_h
+	if Game.fx and bottom > Game.floor_y - 8.0:
+		var half_w := (absf(cos(rotation)) * size.x + absf(sin(rotation)) * size.y) * 0.5
+		Game.fx.impact(Vector2(global_position.x, bottom), half_w * 2.0, power)
+	elif power > 2.5:
+		Sfx.play("thud", -12.0, 1.3)
 
 
 func _process(delta: float) -> void:

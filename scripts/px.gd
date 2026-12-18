@@ -9,7 +9,10 @@ extends RefCounted
 ##   갈무리9  (Game.font_small)     : 10의 배수
 ## 로만 써야 픽셀이 고르게 나온다.
 
-const SHADOW := Color(0, 0, 0, 0.6)
+const SHADOW := Color(0, 0, 0, 0.72)
+const SHADOW_SOFT := Color(0, 0, 0, 0.22)     # 딱딱한 그림자 뒤로 한 번 더 넓게 깔리는 옅은 그림자
+const BEVEL_HI := Color(1, 1, 1, 0.16)        # 창 안쪽 위·왼쪽 밝은 줄
+const BEVEL_LO := Color(0, 0, 0, 0.38)        # 창 안쪽 아래·오른쪽 어두운 줄
 
 
 ## 각진 창 (Control용). 테두리 → 안쪽 바탕, 그림자는 오른쪽 아래.
@@ -21,10 +24,18 @@ class PixelFrame extends StyleBox:
 
 	func _draw(ci: RID, r: Rect2) -> void:
 		if shadow > 0:
+			if width >= 2:
+				_notched(ci, Rect2(r.position + Vector2(shadow, shadow) * 1.8, r.size), width + 1, SHADOW_SOFT)
 			_notched(ci, Rect2(r.position + Vector2(shadow, shadow), r.size), width, SHADOW)
 		if width > 0:
 			_notched(ci, r, width, line)
-		_notched(ci, r.grow(-width), maxf(width * 0.5, 1.0), bg)
+		var inner := r.grow(-width)
+		_notched(ci, inner, maxf(width * 0.5, 1.0), bg)
+		if width >= 2 and inner.size.x > 8 and inner.size.y > 8:
+			RenderingServer.canvas_item_add_rect(ci, Rect2(inner.position.x + 1, inner.position.y, inner.size.x - 2, 1), BEVEL_HI)
+			RenderingServer.canvas_item_add_rect(ci, Rect2(inner.position.x, inner.position.y + 1, 1, inner.size.y - 2), BEVEL_HI)
+			RenderingServer.canvas_item_add_rect(ci, Rect2(inner.position.x + 1, inner.end.y - 1, inner.size.x - 2, 1), BEVEL_LO)
+			RenderingServer.canvas_item_add_rect(ci, Rect2(inner.end.x - 1, inner.position.y + 1, 1, inner.size.y - 2), BEVEL_LO)
 
 	func _notched(ci: RID, r: Rect2, n: float, c: Color) -> void:
 		RenderingServer.canvas_item_add_rect(ci, Rect2(r.position.x + n, r.position.y, r.size.x - 2.0 * n, r.size.y), c)
@@ -65,12 +76,35 @@ static func notched(ci: CanvasItem, r: Rect2, n: float, c: Color) -> void:
 
 
 ## 픽셀 창 한 장. shadow는 그림자가 떨어지는 방향 (돌아가는 물체는 화면 기준 오른쪽 아래가 되게 넘겨 준다)
+## 테두리가 2칸 이상인 큰 창은 옛날 프로그램 창처럼 안쪽에 밝은/어두운 줄을 넣어 두께를 준다
 static func frame(ci: CanvasItem, r: Rect2, line: Color, bg: Color, w := 2.0, shadow := Vector2(3, 3)) -> void:
+	var big := w >= 2.0
 	if shadow != Vector2.ZERO:
+		if big:
+			notched(ci, Rect2(r.position + shadow * 1.8, r.size), w + 1.0, SHADOW_SOFT)
 		notched(ci, Rect2(r.position + shadow, r.size), w, SHADOW)
 	if w > 0.0:
 		notched(ci, r, w, line)
-	notched(ci, r.grow(-w), maxf(w * 0.5, 1.0), bg)
+	var inner := r.grow(-w)
+	notched(ci, inner, maxf(w * 0.5, 1.0), bg)
+	if big and inner.size.x > 8.0 and inner.size.y > 8.0:
+		bevel(ci, inner)
+
+
+## 안쪽 테두리 한 줄: 위·왼쪽 밝게, 아래·오른쪽 어둡게
+static func bevel(ci: CanvasItem, r: Rect2, hi := BEVEL_HI, lo := BEVEL_LO) -> void:
+	ci.draw_rect(Rect2(r.position.x + 1, r.position.y, r.size.x - 2, 1), hi)
+	ci.draw_rect(Rect2(r.position.x, r.position.y + 1, 1, r.size.y - 2), hi)
+	ci.draw_rect(Rect2(r.position.x + 1, r.end.y - 1, r.size.x - 2, 1), lo)
+	ci.draw_rect(Rect2(r.end.x - 1, r.position.y + 1, 1, r.size.y - 2), lo)
+
+
+## 튀어나오듯 열리는 크기 (0 → 1을 살짝 넘었다가 1). t는 0~1
+static func pop_scale(t: float) -> float:
+	t = clampf(t, 0.0, 1.0)
+	var c1 := 2.2
+	var u := t - 1.0
+	return 1.0 + (c1 + 1.0) * u * u * u + c1 * u * u
 
 
 static func _f(font: Font) -> Font:

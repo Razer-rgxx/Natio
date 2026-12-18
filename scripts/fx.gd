@@ -6,6 +6,8 @@ const MAX_PARTS := 500
 var parts: Array = []   # [위치, 속도, 색, 남은 시간, 크기]
 var texts: Array = []   # [위치, 글자, 색, 남은 시간, 크게?]
 var shake_amt := 0.0
+var shake_dir := Vector2.DOWN
+var shake_t := 0.0
 
 
 func _ready() -> void:
@@ -31,13 +33,39 @@ func debris(pos: Vector2, col: Color, n := 6, speed := 140.0) -> void:
 		parts.append([pos, v, c, randf_range(2.2, 3.4), sz, true])
 
 
+## 바닥에 뭔가 쿵 떨어졌을 때: 양옆으로 퍼지는 먼지
+func dust(pos: Vector2, width: float, n := 8) -> void:
+	for i in n:
+		if parts.size() >= MAX_PARTS:
+			parts.pop_front()
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var p := Vector2(pos.x + side * randf_range(0.2, 0.5) * width, pos.y - 1.0)
+		var v := Vector2(side * randf_range(40.0, 110.0), randf_range(-60.0, -20.0))
+		parts.append([p, v, Color(Game.LINE, randf_range(0.35, 0.6)), randf_range(0.25, 0.45), 2.0 if randf() < 0.6 else 3.0])
+
+
+## 무거운 것이 바닥(작업 표시줄)에 떨어졌다. power = 대략 무게 × 속도 / 100
+func impact(pos: Vector2, width: float, power: float) -> void:
+	if power < 2.0:
+		return
+	dust(Vector2(pos.x, Game.floor_y), width, clampi(int(power), 4, 14))
+	Game.floor_bump = maxf(Game.floor_bump, clampf(power * 0.25, 1.0, 3.0))
+	Sfx.play("thud", clampf(-14.0 + power * 1.2, -14.0, 0.0), clampf(1.25 - power * 0.03, 0.75, 1.2))
+	if power > 6.0:
+		shake(clampf(power * 0.3, 1.0, 4.0), Vector2.DOWN)
+
+
 func float_text(pos: Vector2, s: String, col: Color, big := false) -> void:
 	texts.append([pos, s, col, 0.9 if not big else 1.2, big])
 	if texts.size() > 30:
 		texts.pop_front()
 
 
-func shake(a: float) -> void:
+## 화면 흔들림. 좌우로 덜덜이 아니라 한 방향(기본은 위아래)으로 쿵 하고 빨리 잦아든다
+func shake(a: float, dir := Vector2.ZERO) -> void:
+	if a >= shake_amt * 0.7:
+		shake_dir = dir.normalized() if dir != Vector2.ZERO else Vector2(randf_range(-0.35, 0.35), 1.0).normalized()
+		shake_t = 0.0
 	shake_amt = maxf(shake_amt, a)
 
 
@@ -46,7 +74,7 @@ func _process(delta: float) -> void:
 		var heavy: bool = p.size() > 5
 		p[1].y += (700.0 if heavy else 520.0) * delta
 		p[0] += p[1] * delta
-		var floor_y: float = Game.FLOOR_Y - (p[4] if heavy else 0.0)
+		var floor_y: float = Game.floor_y - (p[4] if heavy else 0.0)
 		if p[0].y > floor_y and p[1].y > 0.0:
 			p[0].y = floor_y
 			p[1].y *= -0.35 if not heavy else -0.3
@@ -64,10 +92,17 @@ func _process(delta: float) -> void:
 		t[0].y -= 22.0 * delta
 		t[3] -= delta
 	texts = texts.filter(func(t): return t[3] > 0.0)
-	shake_amt = move_toward(shake_amt, 0.0, delta * 30.0)
+	shake_t += delta
+	shake_amt = maxf(0.0, shake_amt * exp(-delta * 9.0) - delta * 3.0)
+	Game.floor_bump = maxf(0.0, Game.floor_bump - delta * 18.0)
 	var cam: Camera2D = Game.main.camera if Game.main else null
 	if cam:
-		cam.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)).round() * shake_amt if shake_amt > 0.3 else Vector2.ZERO
+		if shake_amt > 0.3:
+			var o := shake_dir * cos(shake_t * 52.0) * shake_amt
+			o += Vector2(-shake_dir.y, shake_dir.x) * randf_range(-0.25, 0.25) * shake_amt
+			cam.offset = o.round()
+		else:
+			cam.offset = Vector2.ZERO
 	queue_redraw()
 
 

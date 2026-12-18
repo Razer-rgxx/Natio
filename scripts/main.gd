@@ -8,6 +8,7 @@ const FxScript := preload("res://scripts/fx.gd")
 const HandScript := preload("res://scripts/hand.gd")
 
 var world: Node2D
+var arena: Node2D
 var camera: Camera2D
 var hud: CanvasLayer
 var cursor: Node2D
@@ -55,7 +56,8 @@ func build_world(title: bool) -> void:
 	last_alarm = 0
 	alarm_flash = 0.0
 
-	world.add_child(ArenaScript.new())
+	arena = ArenaScript.new()
+	world.add_child(arena)
 	Game.boss = null
 	Game.boss_bar = null
 	Game.hp_bar = null
@@ -67,7 +69,7 @@ func build_world(title: bool) -> void:
 		Game.boss_bar = BossBar.new()
 		world.add_child(Game.boss_bar)
 	Game.player = Player.new()
-	Game.player.position = Vector2(Game.W * 0.5, Game.FLOOR_Y - 8.0)
+	Game.player.position = Vector2(Game.W * 0.5, Game.floor_y - Player.SIZE.y * 0.5)
 	world.add_child(Game.player)
 	if not title:
 		Game.hp_bar = HpBar.new()
@@ -82,6 +84,14 @@ func build_world(title: bool) -> void:
 		_build_title()
 	else:
 		spawn_clipped(-1.0, 196.0)
+		# 처음부터 바닥에 광고 두 장이 널브러져 있다 (밟고 올라가거나, 들어서 막거나, 던지거나)
+		for x in [150.0, 500.0]:
+			var p := PopupAd.new()
+			p.floating = false
+			p.position = Vector2(x, Game.floor_y - PopupAd.SZ.y * 0.5)
+			p.rotation = randf_range(-0.05, 0.05)
+			spawn(p)
+			p.open_k = 1.0
 
 
 ## 제목 글자 하나하나가 물체다. 건드리기 전까지는 그 자리에 떠 있다.
@@ -160,14 +170,17 @@ func spawn_clipped(side: float, y: float) -> void:
 	spawn(ClippedWindow.make(side, y))
 
 
-## 시계의 역습: 30초마다 알람이 울리고 시계에서 팝업이 튀어나온다 (1분마다는 둘)
+## 시계의 역습: 30초마다 알람이 울리고, 작업 표시줄이 "업데이트"로 부풀어 바닥을 밀어 올리고,
+## 시계에서 팝업이 튀어나온다 (1분마다는 둘)
 func _clock_alarm(n: int) -> void:
 	alarm_flash = 1.6
 	Sfx.play("alarm", -4.0, 1.3)
-	Game.say("%s 알림: 광고 보고 계속하기" % Game.clock_text(Game.play_time))
+	Game.say("%s 알림: 업데이트하고 광고 보기" % Game.clock_text(Game.play_time))
+	if is_instance_valid(arena):
+		arena.start_update()
 	var count := 2 if n % 2 == 0 else 1
 	for i in count:
-		spawn_popup(Vector2(Game.W - 70.0 - i * 40.0, Game.FLOOR_Y - 30.0), Vector2(randf_range(-120.0, -40.0), randf_range(-260.0, -200.0)))
+		spawn_popup(Vector2(Game.W - 70.0 - i * 40.0, Game.floor_y - 40.0), Vector2(randf_range(-120.0, -40.0), randf_range(-260.0, -200.0)))
 
 
 func spawn_big(x: float) -> void:

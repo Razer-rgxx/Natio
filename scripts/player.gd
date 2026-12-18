@@ -5,13 +5,13 @@ extends CharacterBody2D
 ## 대시가 끝나면 발밑에 쿨타임 막대가 생긴다 (차오르는 동안 밟을 수 있는 발판).
 ## 맞으면 체력이 바로 줄지 않고 빨간 숫자가 머리 위로 튀어나온다 (main.spawn_pending).
 
-const SIZE := Vector2(10, 16)
+const SIZE := Vector2(14, 24)
 const SPEED := 130.0
 const ACCEL := 1300.0
 const AIR_ACCEL := 900.0
 const FRICTION := 1600.0
 const GRAVITY := 1000.0
-const JUMP_V := -335.0
+const JUMP_V := -365.0
 const MAX_FALL := 460.0
 const COYOTE := 0.1
 const BUFFER := 0.12
@@ -54,7 +54,7 @@ func _ready() -> void:
 	hurtbox.collision_mask = Game.L_BULLET
 	var hs := CollisionShape2D.new()
 	var hr := RectangleShape2D.new()
-	hr.size = SIZE - Vector2(2, 2)
+	hr.size = SIZE - Vector2(6, 6)   # 그림보다 작게: 커진 몸집만큼 더 맞지 않게
 	hs.shape = hr
 	hurtbox.add_child(hs)
 	add_child(hurtbox)
@@ -76,7 +76,7 @@ func center() -> Vector2:
 
 
 func hurt_rect() -> Rect2:
-	return Rect2(global_position - SIZE * 0.5 + Vector2(1, 1), SIZE - Vector2(2, 2))
+	return Rect2(global_position - SIZE * 0.5 + Vector2(3, 3), SIZE - Vector2(6, 6))
 
 
 func can_control() -> bool:
@@ -89,9 +89,9 @@ func _basic_hints() -> void:
 	if Game.state != Game.State.TITLE and Game.state != Game.State.PLAYING:
 		return
 	if not Game.hints_done.has("move"):
-		Game.show_hint("move", self, "A D", Vector2(0, -24), func(): return walked > 40.0)
+		Game.show_hint("move", self, "A D", Vector2(0, -30), func(): return walked > 40.0)
 	elif not Game.hints_done.has("jump"):
-		Game.show_hint("jump", self, "Space", Vector2(0, -24), func(): return jumped)
+		Game.show_hint("jump", self, "Space", Vector2(0, -30), func(): return jumped)
 
 
 func _physics_process(delta: float) -> void:
@@ -194,7 +194,7 @@ func hurt(dmg: int, from: Vector2) -> bool:
 	if Game.state != Game.State.PLAYING or invuln > 0.0 or dash_t > 0.0:
 		return false
 	invuln = INVULN
-	Game.main.spawn_pending(dmg, global_position + Vector2(0, -14), from)
+	Game.main.spawn_pending(dmg, global_position + Vector2(0, -20), from)
 	velocity += Vector2(signf(global_position.x - from.x) * 90.0, -80.0)
 	Sfx.play("hurt")
 	Game.hitstop(0.06, 0.1)
@@ -205,8 +205,8 @@ func hurt(dmg: int, from: Vector2) -> bool:
 
 # --- 그리기: 기본 프로필 사진 사람 ---
 
-const HEAD := [Rect2(-2, -8, 4, 1), Rect2(-3, -7, 6, 4), Rect2(-2, -3, 4, 1)]
-const BODY := [Rect2(-3, -1, 6, 1), Rect2(-4, 0, 8, 5)]
+const HEAD := [Rect2(-3, -12, 6, 1), Rect2(-4, -11, 8, 6), Rect2(-3, -5, 6, 1)]
+const BODY := [Rect2(-4, -3, 8, 1), Rect2(-6, -2, 12, 1), Rect2(-7, -1, 14, 7)]
 
 
 func _draw() -> void:
@@ -222,15 +222,15 @@ func _draw() -> void:
 	var dark := Color(0.08, 0.07, 0.12)
 	var sy := 1.0 - squash * 0.25
 	var sx := 1.0 + squash * 0.2
-	draw_set_transform(Vector2(0, 8.0 * (1.0 - sy)), 0.0, Vector2(sx, sy))
+	draw_set_transform(Vector2(0, 12.0 * (1.0 - sy)), 0.0, Vector2(sx, sy))
 	var step := int(walk_t * 2.0) % 2 if is_on_floor() and absf(velocity.x) > 10.0 else -1
-	var legs := [Rect2(-3, 5, 2, 3), Rect2(1, 5, 2, 3)]
+	var legs := [Rect2(-5, 6, 4, 6), Rect2(1, 6, 4, 6)]
 	if step == 0:
-		legs[0] = Rect2(-3, 5, 2, 2)
+		legs[0] = Rect2(-5, 6, 4, 4)
 	elif step == 1:
-		legs[1] = Rect2(1, 5, 2, 2)
+		legs[1] = Rect2(1, 6, 4, 4)
 	if not is_on_floor():
-		legs = [Rect2(-3, 5, 2, 2), Rect2(1, 5, 2, 3)]
+		legs = [Rect2(-5, 6, 4, 4), Rect2(1, 6, 4, 6)]
 	var parts: Array = HEAD + BODY + legs
 	# 림라이트: 어두운 배경에서도 사람이 바로 보이게 밝은 테두리를 한 겹 더
 	var rim := Color(0.65, 0.7, 1.0, 0.55) if not dead else Color(0.5, 0.4, 0.5, 0.4)
@@ -243,10 +243,13 @@ func _draw() -> void:
 	# 눈 (보는 쪽으로 한 칸)
 	var ex := 1.0 if facing > 0.0 else -1.0
 	if dead:
-		draw_rect(Rect2(-2 + ex, -5, 1, 1), dark)
-		draw_rect(Rect2(1 + ex, -5, 1, 1), dark)
-		draw_rect(Rect2(-2 + ex, -6, 1, 1), Color(dark, 0.5))
+		for e in [-3.0, 2.0]:
+			draw_rect(Rect2(e + ex - 1.0, -10, 1, 1), dark)
+			draw_rect(Rect2(e + ex + 1.0, -10, 1, 1), dark)
+			draw_rect(Rect2(e + ex, -9, 1, 1), dark)
+			draw_rect(Rect2(e + ex - 1.0, -8, 1, 1), dark)
+			draw_rect(Rect2(e + ex + 1.0, -8, 1, 1), dark)
 	else:
-		draw_rect(Rect2(-2 + ex, -6, 1, 2), dark)
-		draw_rect(Rect2(1 + ex, -6, 1, 2), dark)
+		draw_rect(Rect2(-3 + ex, -9, 1, 2), dark)
+		draw_rect(Rect2(2 + ex, -9, 1, 2), dark)
 	draw_set_transform(Vector2.ZERO)
