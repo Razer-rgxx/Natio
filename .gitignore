@@ -11,7 +11,4 @@
 .DS_Store
 Thumbs.db
 
-# 손 인식 트래커 (설치하면 생기는 것들)
-tools/hand_tracker/.venv/
-tools/hand_tracker/*.task
 __pycache__/

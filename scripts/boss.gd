@@ -1,582 +1,689 @@
-extends Area3D
-## "찻지피티". 경기장 끝에 떠 있는 거대한 챗봇 창. 싸우는 상대가 아니라 슬롭을 쏟아붓는 배경이다.
-## 체력도 버전업도 없고, 시간이 갈수록 더 많이 쏟는다 (Game.pour_rate / Game.intensity).
+class_name Boss
+extends AnimatableBody2D
+## 보스: 안 닫히는 광고창 ("축하합니다!! 999번째 방문자님!").
+## 제목줄 X 버튼은 마우스가 다가가면 도망간다. 경직이 꽉 차서 (응답 없음)일 때는 X가 멈춘다 → 누르면 크게 들어간다.
+## 체력 999. 2/3 아래로 2단계(광폭화 타이머, 소리 공격, 팝업), 1/3 아래로 3단계(999 당첨).
 ##
-## 쏟는 것:
-##   쏟아붓기  바닥의 분홍 원을 향해 밈 슬롭을 줄줄이 쏟는다. 원은 천천히 돌아다니고 가끔 플레이어 쪽으로 온다.
-##   사진      가끔 사진을 섞어 던진다. 절반은 사람이 만든 진짜, 절반은 AI가 만든 가짜 (설명은 똑같다)
-##   덤프      하늘에서 슬롭 한 무더기를 떨어뜨린다 (바닥의 빨간 원 = 떨어질 곳)
-##   토큰 폭주 3단계부터. 경기장 여기저기에 슬롭이 비처럼 떨어진다
-## 플레이어를 공격하지는 않는다. 위험한 건 쌓이는 슬롭(수위)뿐.
-## 던진 슬롭이 창에 맞으면 입으로 도로 들어간다 (돌려주기 점수, slop.gd).
+## 공격:
+##   알림 연발   "!" 총알 몇 발. 체력바·일시정지 창으로 막으면 튕긴다
+##   창 내려찍기 내 위로 올라가서 떨어진다. 체력바·일시정지 창을 머리 위에 대면 막히고, 막히면 경직이 크게 쌓인다
+##   소리        음량을 멋대로 100%로 올리고 소리 고리를 퍼뜨린다. 음량에 비례해서 아프다 (0이면 안 아프다). 못 막는다
+##   팝업        작은 광고 팝업을 띄운다. 시야를 가리고 던진 숫자를 막는다. X로 닫거나 집어 던진다
+##   999 당첨    거대한 빨간 999가 천천히 떨어진다. 세 자리라 안 들린다 → 글자를 뜯어서 줄여야 한다
 
-const Fx := preload("res://scripts/fx.gd")
-const Slop := preload("res://scripts/slop.gd")
-const SlopData := preload("res://scripts/slop_data.gd")
+enum { IDLE, TELL, VOLLEY, SLAM_UP, SLAM_AIM, SLAM_FALL, SLAM_LAND, SLAM_BACK, SOUND, STUN, CLOSED, DEAD }
 
-const HOME := Vector3(0, 9.5, -27)
-const SCALE := 1.6  # 거대한 느낌. 모델 크기는 그대로 두고 통째로 키운다
-const HALF_EXTENTS := Vector3(5.5, 4.0, 0.8) * SCALE
+const SIZE := Vector2(168, 100)
+const TITLE_H := 14.0
+const X_SIZE := Vector2(13, 11)
+## X 버튼이 있을 수 있는 자리 (창 기준). 0번이 원래 자리
+const X_SLOTS := [Vector2(75, -42), Vector2(-75, -42), Vector2(75, 41), Vector2(-75, 41), Vector2(20, -42)]
+const HOME_Y := 118.0
+const INTERVAL := [2.3, 2.0, 1.7]
 
-const POUR_FLIGHT := 1.8      # 입에서 바닥까지 날아가는 시간(초). 길수록 높은 포물선
-const POUR_SPREAD := 1.6      # 쏟는 곳 둘레로 흩어지는 반지름(m)
-const SPREAD_GROW := 1.5      # 8분 40초에 반지름 x(1 + 이만큼). 한 방에 다 못 치우게
-const POUR_ON := Vector2(4.5, 6.5)
-const POUR_OFF := Vector2(1.8, 2.8)
-const POUR_DUTY := 1.4        # 쉬는 시간이 있으니 쏟는 동안엔 평균보다 이만큼 빠르게
-const TARGET_SPEED := 1.6     # 쏟는 곳이 움직이는 속도(m/s). 8분 40초에 2.5배
-const TARGET_RANGE := 14.0
-const MAX_PIECES := 320       # 경기장 슬롭이 이보다 많으면 잠깐 쉰다 (성능 보호)
-const MAX_PHOTOS := 8
-const PHOTO_EVERY := Vector2(7.0, 4.5)   # 사진 간격(초): 처음 → 최대
-const DUMP_EVERY := Vector2(17.0, 9.0)   # 덤프 간격(초)
-const DUMP_COUNT := Vector2(14, 34)      # 덤프 한 번에 떨어지는 장수
-const DUMP_WARN := 1.2
-const DUMP_RADIUS := 2.8
-const RAIN_STAGE := 3
-const RAIN_EVERY := Vector2(14.0, 8.0)
-
-const RIM_CALM := Color(0.6, 0.35, 1.0)
-const RIM_MAD := Color(1.0, 0.25, 0.3)
-const PANEL_CALM := Color(0.14, 0.14, 0.18)
-const PANEL_MAD := Color(0.26, 0.08, 0.12)
-
-const LINE_GREET := "무엇이든 물어보세요! ...아, 슬롭이요? 물론이죠! 잔뜩 드릴게요!"
-const LINE_REGEN := "답변을 다시 생성하는 중..."
-const LINE_RAIN := "토큰 폭주!! 아무도 저를 멈출 수 없습니다!"
-const LINE_DUMP := "대용량 답변을 한 번에 드릴게요!"
-
-const LINES_CALM := [
-	"물론이죠! 여기 있습니다:",
-	"Certainly! Here's…",
-	"좋은 질문이에요!",
-	"다음은 슬롭 10가지입니다.",
-	"더 도와드릴 일이 있을까요?",
-	"결론적으로, 슬롭은 다양한 측면에서 중요합니다.",
-	"요청하신 손 그림입니다. (손가락 6개)",
-	"이 답변은 단순한 답변을 넘어 하나의 여정입니다.",
-]
-
-const LINES_MAD := [
-	"I apologize for the confusion.",
-	"혼란을 드려 죄송합니다! 다시 생성할게요!",
-	"말씀하신 내용이 맞습니다. 제가 틀렸네요!",
-	"더 길고 자세하게 작성해 드릴게요!!",
-	"출처: 제가 방금 지어냈습니다.",
-	"사과드리며, 사과문을 생성하겠습니다.",
-]
-
-## 단계가 오를 때 (더 많이 쏟기 시작할 때)
-const LINES_STAGE := [
-	"요청하지 않으셨지만 더 생성했습니다!",
-	"더 길고 자세하게 작성해 드릴게요!",
-	"응답 속도를 개선했습니다. 이제 더 많이 드려요!",
-	"이 답변은 계속됩니다...",
-	"토큰 제한이 해제되었습니다!!",
-	"죄송합니다. 사과의 의미로 더 드릴게요!",
-]
-
-const LINES_HIT := [
-	"피드백 감사합니다!",
-	"이 응답이 도움이 되었나요?",
-	"좋은 지적이에요!",
-	"반송된 답변을 다시 학습합니다. 냠.",
-]
-
-const LINES_HUMAN := [
-	"인간의 창작물이 줄었네요. 제가 채워 드릴게요!",
-	"고마워요! 이제 제 슬롭이 더 잘 보이겠네요.",
-]
-
-const LINES_FAKE_OK := [
-	"감쪽같았죠? 제가 만든 거예요 :)",
-	"보관함에 잘 넣어 주셨네요. 감사합니다!",
-	"사람 작품이랑 구분이 안 되죠? 훗.",
-]
-
-const LINES_ABSORB := [
-	"학습 데이터 확보 완료 :)",
-	"맛있는 데이터네요. 냠.",
-	"이 사진, 제가 만든 걸로 할게요.",
-]
-
-var t := 0.0
-var sway_phase := 0.0
-var pouring := false
-var pour_timer := 1.5         # 쏟기/쉬기가 바뀌기까지 남은 시간
-var pour_acc := 0.0
-var photo_timer := 3.0
-var dump_timer := 12.0
-var rain_timer := 4.0
-var target := Vector3(0, 0, 4)
-var target_goal := Vector3(0, 0, 4)
-var goal_timer := 0.0
-var target_ring: MeshInstance3D
-var target_mat: StandardMaterial3D
-var stream: CPUParticles3D
-var dump_ring: MeshInstance3D
-var dump_mat: StandardMaterial3D
-var dump_at := Vector3.ZERO
-var dump_t := -1.0
-var dump_warned := false
-var rain_warned := false
-var pour_count := 0
-var speech_timer := 4.0
-var hit_flash := 0.0
-var shake := 0.0
-var mouth_open := 0.0
-var stagger := 0.0            # 이 시간 동안은 쏟지 않는다 (Regenerate 직후)
-
-var visual: Node3D
-var panel_mat: StandardMaterial3D
-var rim_mat: StandardMaterial3D
-var overlay: StandardMaterial3D
-var title_label: Label3D
-var speech: Label3D
-var eye_l: Node3D
-var eye_r: Node3D
-var pupil_l: Node3D
-var pupil_r: Node3D
-var mouth: MeshInstance3D
-var dots: Array[MeshInstance3D] = []
+var state := IDLE
+var st := 0.0
+var phase := 1
+var enraged := 0.0
+var stun := 0.0
+var next_attack := 2.0
+var attack_count := 0
+var tell_kind := ""
+var tell_time := 0.5
+var x_slot := 0
+var x_flee_cd := 0.0
+var flees := 0
+var flash := 0.0
+var wander_t := 0.0
+var fall_v := 0.0
+var slam_dmg := 30
+var slam_hit := false
+var rings: Array = []
+var rings_left := 0
+var ring_cd := 0.0
+var muted_said := false
+var volley_left := 0
+var volley_cd := 0.0
+var boost_t := 0.0
+var open_k := 1.0
+var priority := 9
+var hitbox: Area2D
+var x_area: Area2D
 
 
 func _ready() -> void:
-	collision_layer = Game.LAYER_BOSS
+	collision_layer = Game.L_BOSS
 	collision_mask = 0
-	monitoring = false
-	var col := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = HALF_EXTENTS * 2.0
-	col.shape = sh
-	add_child(col)
-	visual = Node3D.new()
-	visual.scale = Vector3.ONE * SCALE
-	add_child(visual)
-	_build_visual()
-	_build_rings()
-	global_position = HOME
-	dump_timer = DUMP_EVERY.x * 0.7
-	stagger = 1.0
-	Game.stage_changed.connect(_on_stage_changed)
-	say(LINE_GREET)
+	sync_to_physics = true
+	z_index = 0
+	var cs := CollisionShape2D.new()
+	var s := RectangleShape2D.new()
+	s.size = SIZE
+	cs.shape = s
+	add_child(cs)
+
+	hitbox = Area2D.new()
+	hitbox.collision_layer = 0
+	hitbox.collision_mask = Game.L_SOLID | Game.L_SMALL | Game.L_BULLET
+	var hs := CollisionShape2D.new()
+	var hr := RectangleShape2D.new()
+	hr.size = SIZE + Vector2(8, 8)
+	hs.shape = hr
+	hitbox.add_child(hs)
+	add_child(hitbox)
+
+	x_area = Area2D.new()
+	x_area.collision_layer = Game.L_POINTER
+	x_area.collision_mask = 0
+	x_area.monitoring = false
+	var xs := CollisionShape2D.new()
+	var xr := RectangleShape2D.new()
+	xr.size = X_SIZE + Vector2(4, 4)
+	xs.shape = xr
+	x_area.add_child(xs)
+	x_area.set_meta("press_target", self)
+	add_child(x_area)
+	x_area.position = X_SLOTS[0]
+	global_position = Vector2(Game.W * 0.5, HOME_Y)
 
 
-func _build_visual() -> void:
-	overlay = Fx.overlay_mat()
-	panel_mat = Fx.mat(PANEL_CALM)
-	panel_mat.roughness = 0.5
-	rim_mat = Fx.mat(RIM_CALM, 2.5)
-
-	# 창 본체 + 빛나는 테두리
-	var rim := Fx.mesh(visual, Fx.box(Vector3(11.5, 8.5, 1.0)), rim_mat, Vector3(0, 0, -0.2))
-	rim.material_overlay = overlay
-	var panel := Fx.mesh(visual, Fx.box(Vector3(11, 8, 1.2)), panel_mat)
-	panel.material_overlay = overlay
-
-	# 상단 바: 창 버튼 + 이름 (모델 선택 메뉴 패러디)
-	var header := Fx.mesh(visual, Fx.box(Vector3(11, 1.1, 1.3)), Fx.mat(Color(0.22, 0.22, 0.28)), Vector3(0, 3.45, 0))
-	header.material_overlay = overlay
-	var dot_cols := [Color(1, 0.35, 0.35), Color(1, 0.8, 0.3), Color(0.4, 0.9, 0.4)]
-	for i in 3:
-		Fx.mesh(visual, Fx.sphere(0.2), Fx.mat(dot_cols[i], 1.0), Vector3(-4.9 + i * 0.6, 3.45, 0.68))
-	title_label = Fx.label(visual, "찻지피티 ▼", 144, Color(0.95, 0.95, 1.0), Vector3(0.4, 3.45, 0.67), false, 0.0, Game.font_bold)
-	title_label.pixel_size = 0.005
-
-	# 눈 (플레이어를 따라 굴러간다)
-	var white := Fx.mat(Color(1, 1, 1), 0.6)
-	var black := Fx.mat(Color(0.02, 0.02, 0.03))
-	eye_l = Fx.mesh(visual, Fx.sphere(1.0), white, Vector3(-2.1, 0.8, 0.55))
-	eye_l.scale = Vector3(1, 1, 0.45)
-	eye_r = Fx.mesh(visual, Fx.sphere(1.0), white, Vector3(2.1, 0.8, 0.55))
-	eye_r.scale = Vector3(1, 1, 0.45)
-	pupil_l = Fx.mesh(visual, Fx.sphere(0.42), black, Vector3(-2.1, 0.8, 1.0))
-	pupil_r = Fx.mesh(visual, Fx.sphere(0.42), black, Vector3(2.1, 0.8, 1.0))
-
-	# 입: 평소엔 "입력 중..." 점 세 개, 슬롭을 뱉을 땐 쩍 벌어진다
-	mouth = Fx.mesh(visual, Fx.box(Vector3(3.6, 1.7, 0.2)), Fx.mat(Color(0.35, 0.02, 0.08), 1.5), Vector3(0, -1.3, 0.62))
-	mouth.scale = Vector3(1, 0.02, 1)
-	var dot_mat := Fx.mat(Color(0.65, 0.65, 0.75), 1.2)
-	for i in 3:
-		dots.append(Fx.mesh(visual, Fx.sphere(0.32), dot_mat, Vector3(-1.0 + i * 1.0, -1.3, 0.8)))
-
-	# 하단 입력창
-	var input_bar := Fx.mesh(visual, Fx.box(Vector3(9.6, 1.0, 1.3)), Fx.mat(Color(0.26, 0.26, 0.32)), Vector3(0, -3.15, 0))
-	input_bar.material_overlay = overlay
-	var ph := Fx.label(visual, "무엇이든 물어보세요", 108, Color(0.6, 0.6, 0.68), Vector3(-1.4, -3.15, 0.67))
-	ph.pixel_size = 0.005
-	var send := Fx.mesh(visual, Fx.cylinder(0.38, 0.2), Fx.mat(Color(0.95, 0.95, 0.95), 0.5), Vector3(4.2, -3.15, 0.7))
-	send.rotation.x = PI * 0.5
-	var arrow := Fx.label(visual, "↑", 120, Color(0.1, 0.1, 0.12), Vector3(4.2, -3.13, 0.82))
-	arrow.pixel_size = 0.005
-
-	# 말풍선 글자는 화면 위 자막(HUD)으로 보여 주고 3D로는 숨겨 둔다
-	speech = Fx.label(visual, "", 96, Color(1, 1, 1), Vector3(0, 6.2, 1.0), true, 1400.0)
-	speech.visible = false
-
-	var light := OmniLight3D.new()
-	light.light_color = Color(0.7, 0.5, 1.0)
-	light.light_energy = 2.0
-	light.omni_range = 18.0
-	light.position = Vector3(0, 0, 5)
-	visual.add_child(light)
+func is_open() -> bool:
+	return state != CLOSED and state != DEAD
 
 
-## 바닥 표시: 쏟는 곳(분홍 고리), 덤프가 떨어질 곳(빨간 원)
-func _build_rings() -> void:
-	target_mat = Fx.mat(Color(1.0, 0.45, 0.8), 2.0, true, 0.55)
-	target_ring = Fx.mesh(self, Fx.torus(POUR_SPREAD - 0.12, POUR_SPREAD + 0.05), target_mat)
-	target_ring.top_level = true
-	target_ring.scale = Vector3(1, 0.05, 1)
-	target_ring.visible = false
-	dump_mat = Fx.mat(Color(1.0, 0.2, 0.15), 2.5, true, 0.35)
-	dump_ring = Fx.mesh(self, Fx.cylinder(DUMP_RADIUS, 0.04), dump_mat)
-	dump_ring.top_level = true
-	dump_ring.visible = false
-	# 입에서 쏟아지는 색종이 줄기 (진짜 슬롭 사이를 채워서 폭포처럼 보이게)
-	stream = CPUParticles3D.new()
-	stream.top_level = true
-	stream.amount = 140
-	stream.lifetime = POUR_FLIGHT
-	stream.local_coords = false
-	stream.emitting = false
-	var q := QuadMesh.new()
-	q.size = Vector2(0.32, 0.24)
-	stream.mesh = q
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	stream.material_override = m
-	stream.spread = 3.5
-	stream.gravity = Vector3(0, -ProjectSettings.get_setting("physics/3d/default_gravity", 9.8), 0)
-	stream.angle_min = -180.0
-	stream.angle_max = 180.0
-	stream.angular_velocity_min = -360.0
-	stream.angular_velocity_max = 360.0
-	stream.scale_amount_min = 0.6
-	stream.scale_amount_max = 1.6
-	stream.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	stream.emission_sphere_radius = 0.7
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-	ramp.colors = PackedColorArray([Color(0.95, 0.55, 0.36), Color(0.96, 0.95, 0.93), Color(0.95, 0.3, 0.2),
-		Color(0.95, 0.56, 0.66), Color(0.93, 0.72, 0.58), Color(1.0, 0.85, 0.4)])
-	stream.color_initial_ramp = ramp
-	add_child(stream)
-
-
-func _process(delta: float) -> void:
-	t += delta
-	hit_flash = maxf(0.0, hit_flash - delta * 4.0)
-	shake = maxf(0.0, shake - delta * 3.0)
-	mouth_open = maxf(0.0, mouth_open - delta * 2.0)
-	stagger = maxf(0.0, stagger - delta)
-	overlay.albedo_color = Color(1, 1, 1, hit_flash * 0.45)
-	var active := Game.is_playing() and stagger <= 0.0
-	Sfx.set_pour(pouring and active)
-	target_ring.visible = pouring and active
-	_aim_stream(pouring and active)
-
-	# 많이 쏟을수록 창이 벌겋게 달아오른다
-	var k := Game.intensity()
-	rim_mat.albedo_color = RIM_CALM.lerp(RIM_MAD, k)
-	rim_mat.emission = rim_mat.albedo_color
-	panel_mat.albedo_color = PANEL_CALM.lerp(PANEL_MAD, k)
-
-	# 좌우로 흔들리며 떠 있다 (많이 쏟을수록 빠르게)
-	sway_phase += delta * lerpf(0.35, 0.6, k)
-	var pos := HOME + Vector3(sin(sway_phase) * 6.0, sin(t * 1.3) * 0.5, 0)
-	pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.4
-	global_position = pos
-	_animate_face()
-
-	if not Game.is_playing():
-		return
-	_tick_dump(delta)
-	if stagger > 0.0:
-		return
-	_think(delta)
-
-
-func _think(delta: float) -> void:
-	var k := Game.intensity()
-	speech_timer -= delta
-	photo_timer -= delta
-	dump_timer -= delta
-	_tick_pour(delta)
-	if photo_timer <= 0.0:
-		photo_timer = lerpf(PHOTO_EVERY.x, PHOTO_EVERY.y, k) * randf_range(0.8, 1.2)
-		_throw_photo()
-	if dump_timer <= 0.0 and dump_t < 0.0:
-		dump_timer = lerpf(DUMP_EVERY.x, DUMP_EVERY.y, k) * randf_range(0.85, 1.15)
-		_start_dump()
-	if Game.stage >= RAIN_STAGE:
-		rain_timer -= delta
-		if rain_timer <= 0.0:
-			rain_timer = lerpf(RAIN_EVERY.x, RAIN_EVERY.y, k) * randf_range(0.85, 1.15)
-			_token_rain()
-	if speech_timer <= 0.0:
-		speech_timer = randf_range(4.5, 7.0)
-		var lines: Array = LINES_CALM if k < 0.35 else LINES_MAD
-		say(lines.pick_random())
-
-
-# --- 쏟기 ---
-
-## 쏟아붓기: 몇 초 쏟고 잠깐 쉬기를 반복한다. 쏟는 곳은 천천히 돌아다닌다.
-func _tick_pour(delta: float) -> void:
-	pour_timer -= delta
-	if pour_timer <= 0.0:
-		pouring = not pouring
-		pour_timer = randf_range(POUR_ON.x, POUR_ON.y) if pouring else randf_range(POUR_OFF.x, POUR_OFF.y)
-	# 쏟는 곳 이동
-	var late := Game.spread()
-	goal_timer -= delta
-	if goal_timer <= 0.0:
-		goal_timer = randf_range(2.5, 4.5) * lerpf(1.0, 0.6, late)
-		target_goal = _pick_goal()
-	target = target.move_toward(target_goal, TARGET_SPEED * lerpf(1.0, 2.5, late) * delta)
-	var ring := 1.0 + SPREAD_GROW * late
-	target_ring.global_position = Vector3(target.x, 0.06, target.z)
-	target_ring.scale = Vector3(ring, 0.05, ring)
-	target_mat.albedo_color.a = 0.4 + 0.2 * sin(t * 8.0)
-	if not pouring:
-		return
-	mouth_open = 1.0
-	if get_tree().get_nodes_in_group("slop_body").size() >= MAX_PIECES:
-		return
-	pour_acc += Game.pour_rate() * POUR_DUTY * delta
-	while pour_acc >= 1.0:
-		pour_acc -= 1.0
-		_pour_one(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), target, POUR_SPREAD * ring)
-
-
-func _pick_goal() -> Vector3:
-	var p := Vector3.ZERO
-	if Game.player != null and randf() < 0.35:
-		p = Game.player.global_position + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
+func _physics_process(delta: float) -> void:
+	st += delta
+	flash = maxf(0.0, flash - delta)
+	if enraged > 0.0:
+		enraged -= delta
+	if state != STUN:
+		stun = maxf(0.0, stun - Game.STUN_DECAY * delta)
+	# 음량 부스트: 스피커가 찢어지면서 광고창이 스스로 깎인다
+	if Game.boosted() and is_open() and Game.state == Game.State.PLAYING:
+		boost_t += delta
+		if boost_t >= Game.BOOST_TICK:
+			boost_t = 0.0
+			take_hit(Game.BOOST_DMG, global_position + Vector2(randf_range(-60, 60), randf_range(-30, 30)), 1.0)
+			if Game.fx:
+				Game.fx.float_text(global_position + Vector2(randf_range(-50, 50), -40), "지직", Game.PINK)
 	else:
-		var ang := randf() * TAU
-		var r := sqrt(randf()) * TARGET_RANGE
-		p = Vector3(cos(ang) * r, 0, sin(ang) * r)
-	var flat := Vector2(p.x, p.z).limit_length(TARGET_RANGE)
-	return Vector3(flat.x, 0, flat.y)
+		boost_t = 0.0
+	var playing := Game.state == Game.State.PLAYING
+	match state:
+		IDLE:
+			_wander(delta, 1.0)
+			if playing:
+				next_attack -= delta
+				if next_attack <= 0.0:
+					_choose_attack()
+		TELL:
+			_wander(delta, 0.4)
+			if st >= tell_time:
+				_execute()
+		VOLLEY:
+			_wander(delta, 0.3)
+			volley_cd -= delta
+			if volley_cd <= 0.0 and volley_left > 0:
+				_fire()
+				volley_left -= 1
+				volley_cd = 0.13
+			if volley_left <= 0:
+				_to_idle()
+		SLAM_UP:
+			var target := Vector2(_player_x(), 72.0)
+			global_position = global_position.move_toward(target, 320.0 * delta)
+			if st > 0.45:
+				_go(SLAM_AIM)
+		SLAM_AIM:
+			global_position.x = move_toward(global_position.x, _player_x(), 240.0 * delta)
+			global_position.y = move_toward(global_position.y, 72.0, 200.0 * delta)
+			if st > 0.95:
+				_go(SLAM_FALL)
+				fall_v = 150.0
+				slam_hit = false
+				Sfx.play("drop", -2.0, 0.8)
+		SLAM_FALL:
+			_slam_fall(delta)
+		SLAM_LAND:
+			if st > 0.65:
+				_go(SLAM_BACK)
+		SLAM_BACK:
+			global_position.y = move_toward(global_position.y, HOME_Y, 220.0 * delta)
+			if global_position.y <= HOME_Y + 1.0:
+				_to_idle()
+		SOUND:
+			_wander(delta, 0.3)
+			ring_cd -= delta
+			if rings_left > 0 and ring_cd <= 0.0:
+				rings.append({"r": 20.0, "hit": false})
+				rings_left -= 1
+				ring_cd = 0.45
+				Sfx.play("jingle", -2.0, 1.0 + (3 - rings_left) * 0.12)
+			if rings_left <= 0 and ring_cd <= 0.0:
+				_to_idle()
+		STUN:
+			if st >= Game.STUN_TIME:
+				stun = 0.0
+				_to_idle(1.0)
+		CLOSED:
+			open_k = maxf(0.0, open_k - delta * 5.0)
+			if st > 1.3 and Game.state == Game.State.PLAYING:
+				_reopen()
+		DEAD:
+			open_k = maxf(0.0, open_k - delta * 2.0)
+	if state != CLOSED and state != DEAD:
+		open_k = minf(1.0, open_k + delta * 5.0)
+	_update_x(delta)
+	_update_rings(delta)
+	_scan_hits()
+	queue_redraw()
 
 
-## 입에서 to 근처로 포물선을 그리며 날아가 떨어진다
-func _pour_one(cat: int, kind: String, to: Vector3, spread := POUR_SPREAD) -> void:
-	var from := mouth_position() + Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.3), 0)
-	var ang := randf() * TAU
-	var r := sqrt(randf()) * spread
-	var land := to + Vector3(cos(ang) * r, 0.3, sin(ang) * r)
-	var flight := POUR_FLIGHT * randf_range(0.92, 1.08)
-	var g: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
-	var vel := (land - from) / flight
-	vel.y += 0.5 * g * flight
-	var s = Slop.new()
-	s.setup_pour(cat, kind, from, vel)
-	Game.world.add_child(s)
-	pour_count += 1
+func _go(s: int) -> void:
+	state = s
+	st = 0.0
 
 
-## 색종이 줄기를 지금 쏟는 곳으로 겨눈다 (진짜 슬롭과 같은 포물선)
-func _aim_stream(on: bool) -> void:
-	stream.emitting = on
-	if not on:
+func _to_idle(wait := -1.0) -> void:
+	_go(IDLE)
+	var base: float = INTERVAL[phase - 1]
+	if enraged > 0.0:
+		base *= 0.55
+	next_attack = wait if wait >= 0.0 else base * randf_range(0.85, 1.15)
+
+
+func _wander(delta: float, speed_k: float) -> void:
+	wander_t += delta
+	var target := Vector2(Game.W * 0.5 + sin(wander_t * 0.45) * 150.0, HOME_Y + sin(wander_t * 0.9) * 16.0)
+	global_position = global_position.move_toward(target, 75.0 * speed_k * delta)
+
+
+func _player_x() -> float:
+	var px: float = Game.player.global_position.x if is_instance_valid(Game.player) else Game.W * 0.5
+	return clampf(px, SIZE.x * 0.5 + 4.0, Game.W - SIZE.x * 0.5 - 4.0)
+
+
+# --- 공격 고르기 ---
+
+func _choose_attack() -> void:
+	attack_count += 1
+	var kind := "volley"
+	# 처음 세 번은 정해진 순서로 (알림 둘 → 알림 → 내려찍기). 하나씩 알아 가라고
+	if attack_count <= 3 and Game.revives == 0:
+		_tell(["volley", "volley", "slam"][attack_count - 1])
 		return
-	var from := mouth_position()
-	var g: float = -stream.gravity.y
-	var vel := (target + Vector3(0, 0.3, 0) - from) / POUR_FLIGHT
-	vel.y += 0.5 * g * POUR_FLIGHT
-	stream.global_transform = Transform3D(Basis.IDENTITY, from)
-	stream.direction = vel.normalized()
-	stream.spread = 3.5 * (1.0 + SPREAD_GROW * Game.spread())
-	stream.initial_velocity_min = vel.length() * 0.96
-	stream.initial_velocity_max = vel.length() * 1.04
-
-
-## 사진 한 장 (진짜 반, 가짜 반). 더미 어딘가에 떨어진다
-func _throw_photo() -> void:
-	var photos := 0
-	for s in get_tree().get_nodes_in_group("slop_body"):
-		if not s.dead and s.is_photo():
-			photos += 1
-	if photos >= MAX_PHOTOS:
-		return
-	var fake := randf() < 0.5
-	var cat: int = Game.Cat.DISGUISED if fake else Game.Cat.HUMAN
-	var goal := _pick_goal()
-	if randf() < 0.6:
-		goal = target  # 대개는 쏟는 곳에 섞어서 (더미에 파묻히게)
-	_pour_one(cat, SlopData.PHOTO_IDS.pick_random(), goal, 2.5)
-	mouth_open = 1.0
-	if fake and randf() < 0.25:
-		say("몰래 업로드 완료 :)")
-
-
-## 덤프: 바닥에 빨간 원 → 잠시 뒤 한 무더기가 하늘에서 떨어진다
-func _start_dump() -> void:
-	var p := Vector3.ZERO
-	if Game.player != null and randf() < 0.5:
-		p = Game.player.global_position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+	if phase == 3 and attack_count % 4 == 0 and get_tree().get_nodes_in_group("big").is_empty():
+		kind = "999"
 	else:
-		var ang := randf() * TAU
-		var r := sqrt(randf()) * 13.0
-		p = Vector3(cos(ang) * r, 0, sin(ang) * r)
-	var flat := Vector2(p.x, p.z).limit_length(16.0)
-	dump_at = Vector3(flat.x, 0.0, flat.y)
-	dump_t = 0.0
-	dump_ring.global_position = dump_at + Vector3(0, 0.05, 0)
-	dump_ring.visible = true
-	say(LINE_DUMP)
-	Sfx.play("alarm", -6.0, 1.3)
-	if not dump_warned:
-		dump_warned = true
-		Game.popup.emit("대용량 답변! 빨간 원에 한 무더기가 떨어진다", Color(1.0, 0.55, 0.45))
+		var opts := [["volley", 6.0], ["slam", 4.0]]
+		if phase >= 2:
+			opts.append(["sound", 2.0])
+			if get_tree().get_nodes_in_group("popup").size() < 2:
+				opts.append(["popups", 2.0])
+		var total := 0.0
+		for o in opts:
+			total += o[1]
+		var roll := randf() * total
+		for o in opts:
+			roll -= o[1]
+			if roll <= 0.0:
+				kind = o[0]
+				break
+	_tell(kind)
 
 
-func _tick_dump(delta: float) -> void:
-	if dump_t < 0.0:
+func _tell(kind: String) -> void:
+	tell_kind = kind
+	_go(TELL)
+	match kind:
+		"volley":
+			tell_time = 0.7
+			volley_left = [3, 4, 5][phase - 1] + (1 if enraged > 0.0 else 0)
+			if attack_count == 1:
+				volley_left = 2
+		"slam":
+			tell_time = 0.0
+			if is_instance_valid(Game.hp_bar) and Game.hp_bar.docked:
+				Game.show_hint("shield", Game.hp_bar, "lmb", Vector2(0, 18), func(): return Game.stats.blocks > 0,
+					func(): return state == SLAM_UP or state == SLAM_AIM or state == SLAM_FALL, 3)
+		"sound":
+			tell_time = 1.3
+			muted_said = false
+			Game.say("소리를 켜 주세요 ▶")
+			if is_instance_valid(Game.volume_slider):
+				Game.volume_slider.force_full()
+		"popups":
+			tell_time = 0.4
+			Game.say("관련 광고 더 보기")
+		"999":
+			tell_time = 0.9
+			Game.say("축하합니다!! 999 당첨!!")
+			Sfx.play("fanfare")
+
+
+func _execute() -> void:
+	match tell_kind:
+		"volley":
+			_go(VOLLEY)
+			volley_cd = 0.0
+		"slam":
+			_go(SLAM_UP)
+			slam_dmg = randi_range(24, 32)
+			if enraged > 0.0:
+				slam_dmg = int(slam_dmg * 1.4)
+		"sound":
+			_go(SOUND)
+			rings_left = 3
+			ring_cd = 0.0
+		"popups":
+			var n := 2 if phase == 2 else 3
+			for i in n:
+				Game.main.spawn_popup()
+			_to_idle()
+		"999":
+			Game.main.spawn_big(_player_x() + randf_range(-60.0, 60.0))
+			_to_idle()
+
+
+func _fire() -> void:
+	var origin := global_position + Vector2(0, SIZE.y * 0.5 + 6.0)
+	var target: Vector2 = Game.player.global_position if is_instance_valid(Game.player) else Vector2(320, 320)
+	var dir := (target - origin).normalized().rotated(randf_range(-0.22, 0.22))
+	var speed: float = [170.0, 195.0, 220.0][phase - 1] * (1.25 if enraged > 0.0 else 1.0)
+	var b := Bullet.new()
+	b.position = origin
+	b.dmg = randi_range(6, 14) if enraged <= 0.0 else randi_range(9, 19)
+	Game.main.spawn(b)
+	b.linear_velocity = dir * speed
+	Sfx.play("shot", -4.0)
+	if Game.fx:
+		Game.fx.burst(origin, Game.PINK, 4, 70.0)
+
+
+# --- 내려찍기 ---
+
+func _slam_fall(delta: float) -> void:
+	fall_v = minf(fall_v + 2400.0 * delta, 900.0)
+	var ny := global_position.y + fall_v * delta
+	var bottom_limit := Game.FLOOR_Y - SIZE.y * 0.5
+	var landed := false
+	if ny >= bottom_limit:
+		ny = bottom_limit
+		landed = true
+	var blocker = _find_blocker(ny)
+	if blocker != null:
+		var at := Vector2(clampf(blocker.global_position.x, global_position.x - SIZE.x * 0.5, global_position.x + SIZE.x * 0.5), global_position.y + SIZE.y * 0.5)
+		blocker.block_hit(slam_dmg, at, "slam")
+		stun += Game.BLOCK_STUN
+		Game.say("?!")
+		Sfx.play("clang")
+		Game.hitstop(0.08, 0.05)
+		if Game.fx:
+			Game.fx.shake(5.0)
+			Game.fx.burst(at, Game.LINE, 12, 160.0)
+		_go(SLAM_BACK)
+		if stun >= Game.STUN_MAX:
+			_stun()
 		return
-	dump_t += delta
-	dump_mat.albedo_color.a = 0.25 + 0.2 * sin(t * 25.0)
-	if dump_t < DUMP_WARN:
+	global_position.y = ny
+	if not slam_hit and is_instance_valid(Game.player):
+		var r := Rect2(global_position - SIZE * 0.5, SIZE)
+		if r.intersects(Game.player.hurt_rect()):
+			slam_hit = Game.player.hurt(slam_dmg, global_position)
+	if landed:
+		_go(SLAM_LAND)
+		Sfx.play("slam")
+		if Game.fx:
+			Game.fx.shake(6.0)
+			Game.fx.burst(Vector2(global_position.x - SIZE.x * 0.5, Game.FLOOR_Y), Game.LINE, 8, 120.0)
+			Game.fx.burst(Vector2(global_position.x + SIZE.x * 0.5, Game.FLOOR_Y), Game.LINE, 8, 120.0)
+		# 바닥에 있던 것들이 들썩인다
+		for b in get_tree().get_nodes_in_group("ui_body"):
+			if b is RigidBody2D and not b.freeze and absf(b.global_position.x - global_position.x) < 160.0 and b.global_position.y > Game.FLOOR_Y - 60.0:
+				b.linear_velocity += Vector2(signf(b.global_position.x - global_position.x) * 60.0, -200.0)
+
+
+## 떨어지는 창 바로 아래에 막을 수 있는 UI(체력바, 일시정지 창)가 있나
+func _find_blocker(ny: float):
+	var q := PhysicsShapeQueryParameters2D.new()
+	var s := RectangleShape2D.new()
+	s.size = SIZE - Vector2(4, 0)
+	q.shape = s
+	q.transform = Transform2D(0.0, Vector2(global_position.x, ny))
+	q.collision_mask = Game.L_SOLID
+	for r in get_world_2d().direct_space_state.intersect_shape(q, 16):
+		var o = r.collider
+		if o != null and o.has_method("block_hit") and not o.get("docked"):
+			return o
+	return null
+
+
+# --- 소리 고리 ---
+
+func _update_rings(delta: float) -> void:
+	for ring in rings:
+		ring.r += 150.0 * delta
+		# 하울링: 음량을 부스트해 놓으면 막 울린 고리가 스피커(광고창)로 되돌아간다
+		if not ring.get("howl_done", false) and ring.r > 40.0:
+			ring.howl_done = true
+			if Game.boosted() and is_open():
+				ring.hit = true
+				ring.howl = true
+				take_hit(Game.HOWL_DMG, global_position + Vector2(randf_range(-40, 40), 0), 12.0)
+				if Game.fx:
+					Game.fx.float_text(global_position + Vector2(0, -60), "삐이이이", Game.RED)
+				if not muted_said:
+					muted_said = true
+					Game.say("하울링!! 하울링!!")
+		if ring.hit or not is_instance_valid(Game.player) or Game.state != Game.State.PLAYING:
+			continue
+		var d: float = (Game.player.global_position - global_position).length()
+		if absf(d - ring.r) < 8.0:
+			ring.hit = true
+			var dmg := roundi(9.0 * minf(Game.volume, 1.0))
+			if dmg > 0:
+				Game.player.hurt(dmg, global_position)
+			else:
+				if Game.fx:
+					Game.fx.float_text(Game.player.global_position + Vector2(0, -16), "음소거", Game.DIM)
+				if not muted_said:
+					muted_said = true
+					Game.say("...소리 꺼 놓으셨네요")
+	rings = rings.filter(func(r): return r.r < 760.0)
+
+
+# --- 맞기 ---
+
+## 판정 상자 안에 들어온 것들 (던진 숫자, 튕긴 총알, 찢긴 조각)
+func _scan_hits() -> void:
+	if not is_open() or Game.state != Game.State.PLAYING:
 		return
-	dump_t = -1.0
-	dump_ring.visible = false
-	var count := roundi(lerpf(DUMP_COUNT.x, DUMP_COUNT.y, Game.intensity()))
-	for i in count:
-		var ang := randf() * TAU
-		var r := sqrt(randf()) * DUMP_RADIUS
-		var p := dump_at + Vector3(cos(ang) * r, 7.0 + i * 0.45, sin(ang) * r)
-		var s = Slop.new()
-		s.setup_drop(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p, false)
-		Game.world.add_child(s)
-	Sfx.play("whoosh", -4.0, 0.7, dump_at)
+	for b in hitbox.get_overlapping_bodies():
+		if not is_instance_valid(b):
+			continue
+		if b is Bullet:
+			if b.reflected:
+				take_hit(Bullet.REFLECT_DMG, b.global_position, 4.0)
+				b.pop()
+			continue
+		if b is BossPiece:
+			b.reattach(self)
+			continue
+		if b is UiBody and b.is_armed():
+			# X에 정확히 맞히면 닫힌다
+			if _x_rect_global().grow(5.0).has_point(b.global_position):
+				b.disarm()
+				_close()
+				return
+			b.hit_boss(self)
+			if not is_open():
+				return
 
 
-## 3단계부터: 토큰 폭주. 하늘에서 슬롭이 비처럼 떨어진다 (바닥의 빨간 고리 = 떨어질 곳)
-func _token_rain() -> void:
-	say(LINE_RAIN)
-	if not rain_warned:
-		rain_warned = true
-		Game.popup.emit("토큰 폭주! 하늘에서도 슬롭이 떨어진다", Color(1.0, 0.55, 0.45))
-	var count := mini(8 + Game.stage, 40)
-	for i in count:
-		var ang := randf() * TAU
-		var r := sqrt(randf()) * 15.0
-		var p := Vector3(cos(ang) * r, 16.0 + i * 1.2, sin(ang) * r)
-		var s = Slop.new()
-		s.setup_drop(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p, true)
-		Game.world.add_child(s)
+func take_hit(v: int, at: Vector2, stagger: float) -> void:
+	if not is_open() or Game.state != Game.State.PLAYING:
+		return
+	Game.boss_hp = maxi(0, Game.boss_hp - v)
+	Game.stats.dealt += v
+	flash = 0.12
+	if Game.fx:
+		Game.fx.float_text(at + Vector2(0, -10), str(v), Game.ACCENT, v >= 30)
+		Game.fx.debris(at, Game.PINK if v < 25 else Game.LINE, clampi(v / 6, 2, 10), 130.0)
+	Sfx.play("boss_hit" if v >= 20 else "hit")
+	if v >= 25:
+		Game.hitstop(0.07, 0.05)
+		if Game.fx:
+			Game.fx.shake(minf(2.0 + v * 0.06, 7.0))
+	if Game.boss_hp <= 0:
+		_die()
+		return
+	if state != STUN:
+		stun += stagger
+		if stun >= Game.STUN_MAX:
+			_stun()
+	_check_phase()
 
 
-# --- 다른 스크립트가 부르는 함수 ---
-
-func say(text: String) -> void:
-	speech.text = text
-	Game.boss_said.emit(text)
-
-
-func core_position() -> Vector3:
-	return global_position
-
-
-func mouth_position() -> Vector3:
-	return global_position + Vector3(0, -1.3, 1.2) * SCALE
-
-
-## 점 p가 창에서 r 이내인지 (던지기 판정용)
-func is_point_near(p: Vector3, r: float) -> bool:
-	var local := p - global_position
-	var q := Vector3(
-		maxf(absf(local.x) - HALF_EXTENTS.x, 0.0),
-		maxf(absf(local.y) - HALF_EXTENTS.y, 0.0),
-		maxf(absf(local.z) - HALF_EXTENTS.z, 0.0))
-	return q.length() <= r
+func _check_phase() -> void:
+	var p := 1 if Game.boss_hp > Game.BOSS_HP * 2 / 3 else (2 if Game.boss_hp > Game.BOSS_HP / 3 else 3)
+	if p <= phase:
+		return
+	phase = p
+	if Game.fx:
+		Game.fx.shake(5.0)
+	Sfx.play("alarm")
+	if p == 2:
+		Game.say("이벤트 연장!! 지금 안 받으면 손해")
+		Game.main.spawn_enrage_timer()
+		Game.main.spawn_clipped(1.0, 210.0)
+	else:
+		Game.say("마지막 기회!! 999 당첨 이벤트")
+		attack_count = 3
 
 
-## 맞으면 움찔한다 (체력은 없다). 던진 슬롭, 불덩이 폭발
-func poke(amount: float) -> void:
-	hit_flash = 1.0
-	shake = minf(1.0, shake + amount * 0.15)
-	mouth_open = 1.0
-	if amount >= 1.0 and randf() < 0.12:
-		say(LINES_HIT.pick_random())
+func _stun() -> void:
+	_go(STUN)
+	Game.show_hint("close", self, "lmb", _x_rect_local().get_center() + Vector2(0, -16), func(): return Game.stats.closes > 0,
+		func(): return state == STUN)
+	stun = 0.0
+	volley_left = 0
+	rings_left = 0
+	Game.say("(응답 없음)")
+	Sfx.play("error")
 
 
-## Regenerate 필살기: 경기장의 슬롭을 플레이어 쪽부터 전부 찢어 버리고, 찻지피티는 잠깐 멈춘다
-func receive_regenerate() -> void:
-	Fx.pillar(Game.world, core_position(), Color(0.5, 1.0, 0.7))
-	Game.popup.emit("Regenerate! 경기장 싹 삭제. 다음 게이지는 더 천천히 찬다", Color(0.5, 1.0, 0.7))
-	Sfx.play("regen")
-	say(LINE_REGEN)
-	stagger = 2.5
-	pouring = false
-	pour_timer = 2.5
-	dump_t = -1.0
-	dump_ring.visible = false
-	hit_flash = 1.0
-	shake = 1.0
-	if Game.player != null:
-		Game.player.add_shake(1.0)
-		Fx.shockwave(Game.world, Game.player.global_position + Vector3(0, 0.5, 0), 40.0, Color(0.5, 1.0, 0.7))
-		Game.purge(Game.player.global_position)
-	Game.hitstop(0.3, 0.25)
+func enrage() -> void:
+	enraged = Game.ENRAGE_TIME
+	Game.say("광폭화!!")
+	Sfx.play("alarm", 2.0)
+	if Game.fx:
+		Game.fx.shake(4.0)
 
 
-## 사람 작품을 던져 넣으면 학습 데이터로 먹어 버린다 (점수는 game.gd에서 감점)
-func eat_human() -> void:
-	mouth_open = 1.0
-	Fx.float_text(Game.world, mouth_position() + Vector3(0, 1.5, 2.0), "학습 데이터 +1", Color(0.4, 1.0, 0.5), 96)
-	say(LINES_ABSORB.pick_random())
+func _close() -> void:
+	if not is_open():
+		return
+	Game.stats.closes += 1
+	var at := _x_rect_global().get_center()
+	Sfx.play("close")
+	take_hit(Game.CLOSE_DMG, at, 0.0)
+	if state == DEAD:
+		return
+	_go(CLOSED)
+	rings.clear()
+	set_deferred("collision_layer", 0)
+	if Game.fx:
+		Game.fx.burst(global_position, Game.PINK, 20, 180.0)
 
 
-func on_human_destroyed() -> void:
-	if randf() < 0.7:
-		say(LINES_HUMAN.pick_random())
+func _reopen() -> void:
+	global_position = Vector2(randf_range(SIZE.x * 0.5 + 10.0, Game.W - SIZE.x * 0.5 - 10.0), HOME_Y + randf_range(-10.0, 15.0))
+	collision_layer = Game.L_BOSS
+	x_slot = 0
+	stun = 0.0
+	Sfx.play("popup")
+	Game.say("광고가 다시 열렸습니다")
+	_to_idle(1.2)
 
 
-func on_fake_archived() -> void:
-	say(LINES_FAKE_OK.pick_random())
+func _die() -> void:
+	_go(DEAD)
+	rings.clear()
+	set_deferred("collision_layer", 0)
+	Game.say("광고 차단됨")
+	Sfx.play("win")
+	if Game.fx:
+		Game.fx.shake(9.0)
+		for i in 5:
+			Game.fx.burst(global_position + Vector2(randf_range(-70, 70), randf_range(-40, 40)), [Game.PINK, Game.ACCENT, Game.LINE][i % 3], 16, 220.0, 3.0)
+	Game.boss_defeated()
 
 
-# --- 내부 ---
+# --- X 버튼 ---
 
-func _on_stage_changed(stage: int) -> void:
-	say(LINES_STAGE[(stage - 2) % LINES_STAGE.size()])
-	Game.popup.emit("찻지피티가 더 많이 쏟는다 (%d단계)" % stage, Color(1.0, 0.6, 0.4))
-	shake = 1.0
-	pouring = true
-	pour_timer = 3.0
+func _x_rect_local() -> Rect2:
+	return Rect2(X_SLOTS[x_slot] - X_SIZE * 0.5, X_SIZE)
 
 
-func _animate_face() -> void:
-	# 눈동자가 플레이어를 따라간다
-	if Game.player != null:
-		var look: Vector3 = Game.player.chest_position()
-		_aim_pupil(pupil_l, eye_l, look)
-		_aim_pupil(pupil_r, eye_r, look)
-	# 깜빡임
-	var blink := fmod(t, 3.7) < 0.12
-	var eye_y: float = 0.1 if blink else 1.0
-	eye_l.scale.y = eye_y
-	eye_r.scale.y = eye_y
-	pupil_l.visible = not blink
-	pupil_r.visible = not blink
-	# 입 / 입력 중 점
-	mouth.scale.y = lerpf(0.02, 1.0, mouth_open)
-	for i in dots.size():
-		var d := dots[i]
-		d.visible = mouth_open < 0.2
-		d.position.y = -1.3 + maxf(0.0, sin(t * 6.0 - i * 0.8)) * 0.3
+func _x_rect_global() -> Rect2:
+	var r := _x_rect_local()
+	return Rect2(global_position + r.position, r.size)
 
 
-func _aim_pupil(pupil: Node3D, eye: Node3D, look: Vector3) -> void:
-	var to := (look - eye.global_position).normalized()
-	var off := Vector2(to.x, to.y).limit_length(1.0) * 0.45
-	if Game.intensity() > 0.6:
-		off += Vector2(randf_range(-0.05, 0.05), randf_range(-0.05, 0.05))
-	pupil.position = eye.position + Vector3(off.x, off.y, 0.45)
+func _update_x(delta: float) -> void:
+	x_flee_cd -= delta
+	x_area.position = X_SLOTS[x_slot]
+	if state == STUN or not is_open() or not Game.hand or Game.state != Game.State.PLAYING:
+		return
+	var m: Vector2 = Game.hand.mouse
+	if m.distance_to(_x_rect_global().get_center()) < 30.0 and x_flee_cd <= 0.0:
+		# 마우스에서 가장 먼 자리로
+		var best := x_slot
+		var far := -1.0
+		for i in X_SLOTS.size():
+			var d := m.distance_to(global_position + X_SLOTS[i])
+			if i != x_slot and d > far:
+				far = d
+				best = i
+		x_slot = best
+		x_flee_cd = 0.15
+		flees += 1
+		Sfx.play("blip", -6.0, 1.4)
+		if flees == 3 or flees == 12:
+			Game.say("닫기 버튼은 여기 없어요 ^^")
+
+
+func press(point: Vector2, button: int) -> int:
+	if button != MOUSE_BUTTON_LEFT or not is_open():
+		return 0
+	if _x_rect_global().grow(2.0).has_point(point):
+		_close()
+		return 1
+	return 0
+
+
+func is_button_at(point: Vector2) -> bool:
+	return is_open() and _x_rect_global().grow(2.0).has_point(point)
+
+
+# --- 그리기 ---
+
+## 공격 예고 세기 (0 = 예고 없음). 예고가 길수록 점점 세게 떤다
+func _tell_k() -> float:
+	match state:
+		TELL:
+			return clampf(st / maxf(tell_time, 0.01), 0.2, 1.0)
+		SLAM_UP:
+			return 0.5
+		SLAM_AIM:
+			return 0.5 + 0.5 * clampf(st / 0.95, 0.0, 1.0)
+	return 0.0
+
+
+func _draw() -> void:
+	# 소리 고리 (창이 어디 있든 창 가운데서 퍼진다)
+	for ring in rings:
+		var c := Color(Game.PINK, 0.25 + 0.6 * minf(Game.volume, 1.0)) if Game.volume > 0.001 else Color(Game.DIM, 0.3)
+		if ring.get("howl", false):
+			c = Color(Game.RED, 0.8)
+		draw_arc(Vector2.ZERO, ring.r, 0.0, TAU, 72, c, 2.0)
+	# 내려찍기 예고: 바닥에 빨간 줄
+	if state == SLAM_AIM or state == SLAM_UP:
+		if int(st * 10.0) % 2 == 0:
+			var fy := Game.FLOOR_Y - global_position.y
+			for i in 8:
+				draw_rect(Rect2(-SIZE.x * 0.5 + i * SIZE.x / 8.0, fy - 3.0, SIZE.x / 16.0, 3.0), Game.RED)
+	if open_k <= 0.01:
+		return
+	# 공격 직전: 창이 덜덜 떨리고 테두리·X가 빨갛게 깜빡인다
+	var tk := _tell_k()
+	var warn := tk > 0.0 and int(Game.now * 12.0) % 2 == 0
+	if Game.boosted():
+		tk = maxf(tk, 0.7)   # 음량 부스트: 스피커가 떨린다
+	var jit := Vector2.ZERO
+	if tk > 0.0:
+		var amp := roundf(1.0 + tk * 2.0)
+		jit = Vector2(randi_range(-1, 1), randi_range(-1, 1)) * amp
+	draw_set_transform(jit, 0.0, Vector2(open_k, open_k))
+	var r := Rect2(-SIZE * 0.5, SIZE)
+	var stunned := state == STUN
+	# 몸통 윤곽: 평소엔 분홍 후광, 응답 없을 때는 노랗게 (지금 때려!)
+	var halo := Color(Game.PINK, 0.16)
+	if stunned:
+		halo = Color(Game.ACCENT, 0.25 + 0.2 * sin(Game.now * 10.0))
+	elif warn:
+		halo = Color(Game.RED, 0.35)
+	Px.notched(self, r.grow(4.0), 3.0, Color(halo, halo.a * 0.5))
+	Px.notched(self, r.grow(2.0), 2.0, halo)
+	# 아래쪽 알림 구멍 (총알이 여기서 나온다)
+	var grille := Rect2(-14, r.end.y - 3.0, 28, 7)
+	var lit := (state == TELL and tell_kind == "volley") or state == VOLLEY
+	Px.notched(self, grille.grow(1.0), 1.0, Color(0, 0, 0, 0.8))
+	Px.notched(self, grille, 1.0, (Game.PINK if int(Game.now * 14.0) % 2 == 0 else Game.RED) if lit else Color(0.3, 0.25, 0.4))
+	for i in 3:
+		draw_rect(Rect2(grille.position.x + 5.0 + i * 7.0, grille.position.y + 2.0, 4, 2), Color(0, 0, 0, 0.55))
+	Px.frame(self, r, Game.RED if warn else Game.LINE, Color(0.11, 0.08, 0.17), 2.0, Vector2(3, 3))
+	# 제목줄
+	var tb := Rect2(r.position + Vector2(2, 2), Vector2(SIZE.x - 4.0, TITLE_H))
+	var tcol := Game.PINK
+	var title := "축하합니다!! 이벤트 당첨"
+	if enraged > 0.0:
+		tcol = Game.RED if int(Game.now * 6.0) % 2 == 0 else Color(0.7, 0.15, 0.15)
+		title = "광폭화!!"
+	if stunned:
+		tcol = Color(0.55, 0.55, 0.6)
+		title = "광고.exe (응답 없음)"
+	draw_rect(tb, tcol)
+	Px.text(self, tb.position + Vector2(4, 2), title, 10, Game.BG, Game.font_small)
+	# 본문
+	var cx := 0.0
+	var by := r.position.y + TITLE_H + 4.0
+	match state:
+		TELL, VOLLEY, SOUND:
+			_draw_tell(by)
+		SLAM_UP, SLAM_AIM, SLAM_FALL:
+			Px.text_center(self, Vector2(cx, by + 30), "창 떨어짐 주의", 12, Game.RED, Game.font_bold)
+			Px.text_center(self, Vector2(cx, by + 50), "▼ ▼ ▼", 12, Game.RED, Game.font_bold)
+		STUN:
+			# 응답 없는 창: 본문이 허옇게 날아간다
+			var body := Rect2(r.position.x + 2.0, tb.end.y, SIZE.x - 4.0, r.end.y - 2.0 - tb.end.y)
+			draw_rect(body, Color(0.78, 0.78, 0.82))
+			var dots := ".".repeat(int(Game.now * 3.0) % 4)
+			Px.text(self, Vector2(-30, by + 24), "응답 없음" + dots, 12, Color(0.25, 0.24, 0.3), Game.font_bold)
+			var k := 1.0 - st / Game.STUN_TIME
+			draw_rect(Rect2(-40, by + 46, 80, 5), Color(0.25, 0.24, 0.3))
+			draw_rect(Rect2(-39, by + 47, 78 * k, 3), Game.ACCENT)
+		_:
+			var blink := int(Game.now * 3.0) % 2 == 0
+			Px.text_center(self, Vector2(cx, by + 12), "★ 축하합니다 ★", 12, Game.ACCENT if blink else Game.PINK, Game.font_bold)
+			Px.text_center(self, Vector2(cx, by + 29), "999번째 방문자님!", 12, Game.TEXT, Game.font)
+			Px.text_center(self, Vector2(cx, by + 44), "선물 받아 가세요", 10, Game.DIM, Game.font_small)
+			var btn := Rect2(-34, by + 54, 68, 16)
+			Px.notched(self, btn, 1.0, Game.ACCENT)
+			Px.text_center(self, btn.get_center(), "받기 ▶", 10, Game.BG, Game.font_small)
+	# X 버튼
+	var xr := _x_rect_local()
+	Px.notched(self, xr, 1.0, Game.ACCENT if stunned else (Game.RED if warn else Game.LINE))
+	Px.text_center(self, xr.get_center() + Vector2(0, -1), "×", 10, Game.BG, Game.font_small)
+	if not stunned and stun > 0.0:
+		# 경직 게이지 (창 아래쪽 가는 줄)
+		draw_rect(Rect2(r.position.x + 2, r.end.y - 4, (SIZE.x - 4.0) * stun / Game.STUN_MAX, 2), Color(1, 1, 1, 0.5))
+	if flash > 0.0:
+		Px.notched(self, r, 2.0, Color(1, 1, 1, flash / 0.12 * 0.6))
+	draw_set_transform(Vector2.ZERO)
+
+
+func _draw_tell(by: float) -> void:
+	match tell_kind:
+		"volley":
+			Px.text_center(self, Vector2(0, by + 26), "새 알림 %d개" % maxi(volley_left, 1), 12, Game.PINK, Game.font_bold)
+			Px.text_center(self, Vector2(0, by + 46), "! ! !", 12, Game.PINK, Game.font_bold)
+		"sound":
+			Px.text_center(self, Vector2(0, by + 26), "소리를 켜 주세요", 12, Game.TEXT, Game.font_bold)
+			Px.text_center(self, Vector2(0, by + 46), "♪ ♪ ♪", 12, Game.PINK if int(Game.now * 6.0) % 2 == 0 else Game.ACCENT, Game.font_bold)
+		"popups":
+			Px.text_center(self, Vector2(0, by + 34), "관련 광고 더 보기", 12, Game.TEXT, Game.font_bold)
+		"999":
+			Px.text_center(self, Vector2(0, by + 34), "999 당첨!!", 24, Game.ACCENT, Game.font_bold)
+		_:
+			Px.text_center(self, Vector2(0, by + 34), "...", 12, Game.TEXT, Game.font_bold)

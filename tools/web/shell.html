@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
-<title>찻지피티 슬롭 파괴</title>
-<meta name="claude:search" content="거대 챗봇 찻지피티가 쉬지 않고 쏟아붓는 AI 슬롭을 1인칭 마법으로 박살내며 버티는 3D 브라우저 게임. 불덩이와 돌풍으로 쌓인 밈 더미를 터뜨리고, 염력으로 한 무더기 집어 찻지피티 입에 도로 던지고, 더미 속 진짜 사람 작품을 골라 보관함에 구출한다. 시간이 갈수록 더 많이 쏟아진다. Godot로 만든 물리 난장판 액션, 갈무리 픽셀 글꼴, 마우스와 키보드로 플레이.">
+<title>999번째 방문자</title>
+<meta name="claude:search" content="광고창이 보스인 2D 픽셀 액션. 체력바를 떼서 방패로 쓰고, 맞아서 튀어나온 데미지 숫자를 잡아 광고창에 도로 던지고, 가짜 X와 오늘 하루 보지 않기, 음량 부스트, 응답 없음 같은 화면 속 UI를 전부 무기로 쓴다. Godot로 만들었고 갈무리 픽셀 글꼴, 마우스와 키보드로 한다.">
 <link rel="icon" type="image/png" href="index.icon.png">
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png">
 <style>
@@ -30,7 +30,7 @@ body{background:#100c1a;color:#f0e8d8;overflow:hidden;touch-action:none;font:20p
   <div id="box">
     <p id="msg">게임 불러오는 중 0%</p>
     <div id="bar"><div id="fill"></div></div>
-    <p id="tip">PC 크롬이나 엣지에서 마우스와 키보드로 한다. 화면을 클릭하면 마우스가 잠기고, Esc를 누르면 풀린다.</p>
+    <p id="tip">PC 크롬이나 엣지에서 마우스와 키보드로 한다.</p>
   </div>
 </div>
 <script>
@@ -57,27 +57,6 @@ body{background:#100c1a;color:#f0e8d8;overflow:hidden;touch-action:none;font:20p
     if (gz) body = body.pipeThrough(new DecompressionStream('gzip'));
     return new Response(body, { status: 200, headers: { 'Content-Type': packed[name] } });
   };
-  // 마우스가 잠긴 동안 브라우저가 가끔 말도 안 되게 큰 이동값을 한 번씩 보낸다(시점이 하늘로 튐).
-  // 그런 한 번짜리 튐은 엔진에 넘기기 전에 버린다. (엔진은 pointermove를 듣는다)
-  const dropSpike = (e) => {
-    if (document.pointerLockElement && (Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350)) {
-      e.stopImmediatePropagation();
-    }
-  };
-  window.addEventListener('pointermove', dropSpike, true);
-  window.addEventListener('mousemove', dropSpike, true);
-  // 엔진의 마우스 잠금 요청을 브라우저가 거절했으면, 다음 클릭 때 클릭 처리 안에서 다시 잠근다.
-  let lockFailed = false;
-  document.addEventListener('pointerlockerror', () => { lockFailed = true; });
-  window.addEventListener('pointerdown', (e) => {
-    const c = document.getElementById('canvas');
-    if (!lockFailed || document.pointerLockElement || e.target !== c) return;
-    lockFailed = false;
-    try {
-      const p = c.requestPointerLock();
-      if (p && p.catch) p.catch(() => { lockFailed = true; });
-    } catch (err) { lockFailed = true; }
-  }, true);
 }
 </script>
 <script src="index.js"></script>

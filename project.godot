@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="찻지피티 슬롭 파괴"
-config/description="거대 챗봇 보스 찻지피티가 쏟아내는 AI 슬롭을 1인칭 마법으로 박살내는 게임"
+config/name="999번째 방문자"
+config/description="광고창이 보스다. 체력바, 데미지 숫자, 일시정지 창까지 화면에 뜬 건 다 잡아서 막고 던진다."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 config/icon="res://icon.svg"
@@ -19,15 +19,16 @@ config/icon="res://icon.svg"
 [autoload]
 
 Game="*res://scripts/game.gd"
-Hand="*res://scripts/hand_input.gd"
 Sfx="*res://scripts/sfx.gd"
 
 [display]
 
-window/size/viewport_width=1280
-window/size/viewport_height=720
-window/stretch/mode="canvas_items"
-window/stretch/aspect="expand"
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="viewport"
+window/stretch/aspect="keep"
 
 [gui]
 
@@ -35,10 +36,13 @@ theme/custom_font="res://assets/fonts/Galmuri11.ttf"
 
 [physics]
 
-3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=60
+2d/default_gravity=980.0
 
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-anti_aliasing/quality/msaa_3d=1
+textures/canvas_textures/default_texture_filter=0
+2d/snap/snap_2d_transforms_to_pixel=true
+environment/defaults/default_clear_color=Color(0.06, 0.05, 0.1, 1)

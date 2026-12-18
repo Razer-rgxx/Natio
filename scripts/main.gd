@@ -1,245 +1,253 @@
-extends Node3D
-## 메인 씬. 경기장/조명/플레이어/찻지피티/HUD를 코드로 조립한다.
-## 플레이어 뒤쪽(찻지피티 반대편)에는 "사람 작품 보관함" 벽이 있어서, 구출한 사진이 여기에 걸린다.
+extends Node2D
+## 판 만들기와 물체 불러내기. 새 판마다 world를 통째로 새로 만든다.
 
-const Fx := preload("res://scripts/fx.gd")
-const Player := preload("res://scripts/player.gd")
-const Boss := preload("res://scripts/boss.gd")
-const Slop := preload("res://scripts/slop.gd")
-const SlopData := preload("res://scripts/slop_data.gd")
-const Shreds := preload("res://scripts/shreds.gd")
-const Hud := preload("res://scripts/hud.gd")
+const HudScript := preload("res://scripts/hud.gd")
+const CursorScript := preload("res://scripts/cursor.gd")
+const ArenaScript := preload("res://scripts/arena.gd")
+const FxScript := preload("res://scripts/fx.gd")
+const HandScript := preload("res://scripts/hand.gd")
 
-const ARENA_RADIUS := 20.0
-const GALLERY_Z := 21.0           # 보관함 벽 위치 (경기장 가장자리 바로 바깥)
-const GALLERY_COLS := 6
-const GALLERY_ROWS := 3
-const GALLERY_STEP := Vector2(1.75, 1.75)
-const GALLERY_BOTTOM := 1.6
-const START_PILE := 28            # 시작할 때 깔려 있는 밈 슬롭 수
-
-var blink_mats: Array[StandardMaterial3D] = []
-var gallery: Node3D
-var gallery_next := 0
-var gallery_frames: Array[MeshInstance3D] = []
-var t := 0.0
+var world: Node2D
+var camera: Camera2D
+var hud: CanvasLayer
+var cursor: Node2D
+var pause_win: Node = null
+var pause_cd := 0.0
+var last_alarm := 0
+var alarm_flash := 0.0
 
 
 func _ready() -> void:
-	randomize()
-	Game.reset()
-	Game.world = self
-	_build_environment()
-	_build_arena()
-	_build_gallery()
+	Game.main = self
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	camera = Camera2D.new()
+	camera.position = Vector2(Game.W, Game.H) * 0.5
+	add_child(camera)
+	camera.make_current()
+	hud = HudScript.new()
+	add_child(hud)
+	var cl := CanvasLayer.new()
+	cl.layer = 100
+	add_child(cl)
+	cursor = CursorScript.new()
+	cl.add_child(cursor)
+	Game.set_volume(Game.volume)
+	build_world(true)
+	Game.set_state(Game.State.TITLE)
 
-	var shreds = Shreds.new()
-	add_child(shreds)
-	Game.shreds = shreds
 
-	var player = Player.new()
-	add_child(player)
-	player.global_position = Vector3(0, 0.1, 9)
-	Game.player = player
+## title = 시작 화면: 바닥, 사람, 제목 글자, 시작 창만. 광고창·체력바는 시작해야 뜬다.
+func build_world(title: bool) -> void:
+	if world != null:
+		pause_win = null
+		remove_child(world)
+		world.queue_free()
+	world = Node2D.new()
+	world.name = "World"
+	world.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(world)
+	move_child(world, 0)
+	Game.world = world
+	Game.enrage_timer = null
+	pause_cd = 0.0
+	pause_win = null
+	last_alarm = 0
+	alarm_flash = 0.0
 
-	var boss = Boss.new()
-	add_child(boss)
-	Game.boss = boss
+	world.add_child(ArenaScript.new())
+	Game.boss = null
+	Game.boss_bar = null
+	Game.hp_bar = null
+	Game.volume_slider = null
+	if not title:
+		Game.boss = Boss.new()
+		Game.boss.position = Vector2(Game.W * 0.5, Boss.HOME_Y)   # 넣기 전에 자리를 잡아야 (0,0)에서 미끄러져 오지 않는다
+		world.add_child(Game.boss)
+		Game.boss_bar = BossBar.new()
+		world.add_child(Game.boss_bar)
+	Game.player = Player.new()
+	Game.player.position = Vector2(Game.W * 0.5, Game.FLOOR_Y - 8.0)
+	world.add_child(Game.player)
+	if not title:
+		Game.hp_bar = HpBar.new()
+		world.add_child(Game.hp_bar)
+		Game.volume_slider = VolumeSlider.new()
+		world.add_child(Game.volume_slider)
+	Game.fx = FxScript.new()
+	world.add_child(Game.fx)
+	Game.hand = HandScript.new()
+	world.add_child(Game.hand)
+	if title:
+		_build_title()
+	else:
+		spawn_clipped(-1.0, 196.0)
 
-	add_child(Hud.new())
-	_spawn_start_pile()
+
+## 제목 글자 하나하나가 물체다. 건드리기 전까지는 그 자리에 떠 있다.
+func _build_title() -> void:
+	var name_s := Game.TITLE
+	var gap := 2.0
+	var space := 12.0
+	var widths := []
+	var total := 0.0
+	for c in name_s:
+		var w := space if c == " " else Px.text_size(c, 36, Game.font_bold).x + 2.0
+		widths.append(w)
+		total += w + gap
+	total -= gap
+	var x := Game.W * 0.5 - total * 0.5
+	for i in name_s.length():
+		var c := name_s[i]
+		if c != " ":
+			var col := Game.RED if c == "9" else Game.TEXT
+			var l := Letter.make_logo(c, col)
+			l.position = Vector2(x + widths[i] * 0.5, 96.0)
+			world.add_child(l)
+		x += widths[i] + gap
+	var sw := StartWindow.new()
+	sw.position = Vector2(Game.W * 0.5, 186.0)
+	world.add_child(sw)
+
+
+func spawn(n: Node) -> void:
+	if world != null:
+		world.add_child(n)
+
+
+## 맞아서 튀어나오는 빨간 숫자
+func spawn_pending(v: int, at: Vector2, from: Vector2) -> void:
+	var n := DmgNumber.make(str(v), DmgNumber.PENDING)
+	n.position = at
+	spawn(n)
+	var side := signf(at.x - from.x)
+	if side == 0.0:
+		side = 1.0 if randf() < 0.5 else -1.0
+	n.linear_velocity = Vector2(side * randf_range(20.0, 75.0), randf_range(-250.0, -215.0))
+	n.angular_velocity = randf_range(-2.0, 2.0)
+	# 처음 보는 빨간 숫자는 천천히 떨어지고 마우스 그림이 붙는다
+	if Game.show_hint("catch", n, "lmb", Vector2(0, -16), func(): return Game.stats.caught > 0, func(): return n.is_in_group("pending")):
+		n.gravity_scale *= 0.5
+
+
+func spawn_cool_bar(pos: Vector2, p: Node) -> void:
+	var b := CoolBar.new()
+	b.position = pos
+	b.player = p
+	spawn(b)
+
+
+func spawn_enrage_timer() -> void:
+	if is_instance_valid(Game.enrage_timer):
+		return
+	Game.enrage_timer = EnrageTimer.new()
+	spawn(Game.enrage_timer)
+	Sfx.play("popup", -4.0, 0.8)
+
+
+func spawn_popup(at := Vector2.INF, vel := Vector2.ZERO) -> void:
+	if get_tree().get_nodes_in_group("popup").size() >= PopupAd.MAX_POPUPS:
+		return
+	var p := PopupAd.new()
+	p.position = at if at != Vector2.INF else Vector2(randf_range(60.0, Game.W - 60.0), randf_range(70.0, 230.0))
+	spawn(p)
+	p.linear_velocity = vel
+	Sfx.play("popup", -2.0, randf_range(0.9, 1.2))
+
+
+## 화면 가장자리에 반쯤 잘려 끼어 있는 창
+func spawn_clipped(side: float, y: float) -> void:
+	spawn(ClippedWindow.make(side, y))
+
+
+## 시계의 역습: 30초마다 알람이 울리고 시계에서 팝업이 튀어나온다 (1분마다는 둘)
+func _clock_alarm(n: int) -> void:
+	alarm_flash = 1.6
+	Sfx.play("alarm", -4.0, 1.3)
+	Game.say("%s 알림: 광고 보고 계속하기" % Game.clock_text(Game.play_time))
+	var count := 2 if n % 2 == 0 else 1
+	for i in count:
+		spawn_popup(Vector2(Game.W - 70.0 - i * 40.0, Game.FLOOR_Y - 30.0), Vector2(randf_range(-120.0, -40.0), randf_range(-260.0, -200.0)))
+
+
+func spawn_big(x: float) -> void:
+	var n := DmgNumber.make("999", DmgNumber.PENDING, true)
+	n.add_to_group("big")
+	n.position = Vector2(clampf(x, 40.0, Game.W - 40.0), 56.0)
+	spawn(n)
+	n.angular_velocity = randf_range(-0.5, 0.5)
+	Game.show_hint("rip", n, "rmb", Vector2(0, -24), func(): return Game.stats.ripped > 0)
+
+
+## GAME OVER 글자를 떨어뜨린다. OVER는 천천히 (살아날 때마다 빨라진다)
+func spawn_letters(fall_mult: float) -> void:
+	var word := "GAMEOVER"
+	var x0 := Game.W * 0.5 - 108.0
+	for i in word.length():
+		var over := i >= 4
+		var l := Letter.make(word[i], over, fall_mult)
+		var gap := 24.0 if i < 4 else 24.0
+		l.position = Vector2(x0 + i * gap + (16.0 if over else 0.0), 64.0 + (randf_range(-4.0, 4.0) if over else 0.0))
+		spawn(l)
+		l.add_to_group("letter")
+
+
+func on_revive() -> void:
+	# 남은 글자는 잠깐 굴러다니다 사라지는 잡동사니가 된다
+	for l in get_tree().get_nodes_in_group("letter"):
+		if is_instance_valid(l):
+			l.life = 8.0
+			l.is_over = false
+			l.gravity_scale = 0.6
+			l.linear_damp = 0.2
+	for n in get_tree().get_nodes_in_group("pending"):
+		n.queue_free()
+
+
+# --- 일시정지 창 ---
+
+func _unhandled_input(event: InputEvent) -> void:
+	if Game.state == Game.State.TITLE and event is InputEventKey and event.pressed and not event.echo \
+			and (event.physical_keycode == KEY_ENTER or event.physical_keycode == KEY_KP_ENTER):
+		Sfx.play("click")
+		Game.start_run()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("pause"):
+		if get_tree().paused:
+			Game.real_pause(false)
+		elif Game.state == Game.State.PLAYING:
+			toggle_pause_window()
+		get_viewport().set_input_as_handled()
+
+
+func toggle_pause_window() -> void:
+	if is_instance_valid(pause_win):
+		pause_win.close()
+		return
+	if pause_cd > 0.0:
+		if Game.fx:
+			Game.fx.float_text(Vector2(Game.W * 0.5, 70.0), "일시정지 %d초 뒤에" % ceili(pause_cd), Game.DIM)
+		Sfx.play("blip", -6.0, 0.7)
+		return
+	pause_win = PauseWindow.new()
+	pause_win.position = Vector2(Game.W * 0.5, 80.0)
+	spawn(pause_win)
+	Sfx.play("drop")
+
+
+func on_pause_gone(w: Node) -> void:
+	if w == pause_win:
+		pause_win = null
+		pause_cd = Game.PAUSE_COOLDOWN
 
 
 func _process(delta: float) -> void:
-	t += delta
-	for i in blink_mats.size():
-		blink_mats[i].emission_energy_multiplier = 1.0 + 2.0 * maxf(0.0, sin(t * 3.0 + i * 1.7))
-
-
-## 시작할 때부터 슬롭이 좀 쌓여 있다. 플레이어 앞에는 같은 설명의 진짜 하나, 가짜 하나.
-func _spawn_start_pile() -> void:
-	for i in START_PILE:
-		var ang := randf_range(-PI, 0.0)  # 플레이어 앞(찻지피티 쪽) 반원
-		var r := randf_range(3.0, 12.0)
-		var p := Vector3(cos(ang) * r * 1.2, randf_range(0.5, 3.5), 2.0 + sin(ang) * r)
-		var s = Slop.new()
-		s.setup_rest(Game.Cat.OBVIOUS, SlopData.MEME_KINDS.pick_random(), p)
-		add_child(s)
-	var flip: float = 1.0 if randf() < 0.5 else -1.0
-	for k in 2:
-		var s = Slop.new()
-		var cat: int = Game.Cat.HUMAN if k == 0 else Game.Cat.DISGUISED
-		s.setup_rest(cat, "dog", Vector3(2.2 * flip * (1.0 if k == 0 else -1.0), 0.6, 4.5))
-		add_child(s)
-
-
-# --- 사람 작품 보관함 ---
-
-## 보관함 벽에서 다음 빈 칸 (사진이 날아갈 곳). 벽은 경기장 중앙을 바라본다.
-func gallery_slot() -> Transform3D:
-	var i := gallery_next % (GALLERY_COLS * GALLERY_ROWS)
-	var col := i % GALLERY_COLS
-	var row := i / GALLERY_COLS
-	var x := (float(col) - (GALLERY_COLS - 1) * 0.5) * GALLERY_STEP.x
-	var y := GALLERY_BOTTOM + float(GALLERY_ROWS - 1 - row) * GALLERY_STEP.y
-	var b := Basis(Vector3.UP, PI)  # 앞면(+Z)이 경기장 쪽(-Z)을 보게
-	return Transform3D(b, Vector3(x, y, GALLERY_Z - 0.25))
-
-
-## 구출한 사진을 벽에 건다 (game.gd가 부른다)
-func hang_in_gallery(tex: String, _from: Vector3) -> void:
-	var slot := gallery_slot()
-	var i := gallery_next % (GALLERY_COLS * GALLERY_ROWS)
-	gallery_next += 1
-	var m: MeshInstance3D = gallery_frames[i]
-	m.mesh = SlopData.mesh(tex)
-	m.material_override = SlopData.material(tex)
-	m.global_transform = slot
-	m.visible = true
-	m.scale = Vector3.ONE * 0.2
-	var tw := m.create_tween()
-	tw.tween_property(m, "scale", Vector3.ONE * 1.12, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(m, "scale", Vector3.ONE, 0.15)
-	Fx.burst_at(self, slot.origin, Color(1.0, 0.85, 0.3), 16, 4.0)
-
-
-func _build_gallery() -> void:
-	gallery = Node3D.new()
-	add_child(gallery)
-	var w := GALLERY_COLS * GALLERY_STEP.x + 1.0
-	var h := GALLERY_ROWS * GALLERY_STEP.y + 1.4
-	var wall := Fx.mesh(gallery, Fx.box(Vector3(w, h, 0.3)), Fx.mat(Color(0.16, 0.12, 0.2)),
-		Vector3(0, GALLERY_BOTTOM - 0.9 + h * 0.5, GALLERY_Z + 0.1))
-	wall.material_override.roughness = 0.9
-	var trim := Fx.mat(Color(1.0, 0.82, 0.4), 1.6)
-	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9, GALLERY_Z))
-	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9 + h, GALLERY_Z))
-	var title := Fx.label(gallery, "사람 작품 보관함", 192, Color(1.0, 0.88, 0.55),
-		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1), false, 0.0, Game.font_bold)
-	title.rotation.y = PI
-	title.pixel_size = 0.006
-	title.outline_size = 18
-	title.outline_modulate = Color(0.1, 0.05, 0.15)
-	# 빈 액자 자리
-	var empty := Fx.mat(Color(0.24, 0.2, 0.3))
-	for i in GALLERY_COLS * GALLERY_ROWS:
-		gallery_next = i
-		var slot := gallery_slot()
-		var frame := Fx.mesh(gallery, Fx.box(Vector3(1.45, 1.45, 0.05)), empty)
-		frame.global_transform = Transform3D(slot.basis, slot.origin + Vector3(0, 0, 0.12))
-		var pic := MeshInstance3D.new()
-		pic.visible = false
-		gallery.add_child(pic)
-		gallery_frames.append(pic)
-	gallery_next = 0
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.85, 0.6)
-	light.light_energy = 1.5
-	light.omni_range = 10.0
-	gallery.add_child(light)
-	light.position = Vector3(0, 4.0, GALLERY_Z - 3.0)
-
-
-func _build_environment() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.05, 0.02, 0.12)
-	sky_mat.sky_horizon_color = Color(0.35, 0.15, 0.45)
-	sky_mat.ground_bottom_color = Color(0.02, 0.01, 0.04)
-	sky_mat.ground_horizon_color = Color(0.3, 0.12, 0.38)
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.glow_enabled = true
-	env.glow_intensity = 0.8
-	env.glow_bloom = 0.1
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.25, 0.12, 0.35)
-	env.fog_density = 0.006
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, -30, 0)
-	sun.light_energy = 1.1
-	sun.light_color = Color(1.0, 0.92, 0.85)
-	sun.shadow_enabled = true
-	add_child(sun)
-
-
-## 떠 있는 원형 섬 + 가장자리 서버랙 + 멀리 떠다니는 데이터 큐브
-## 섬은 둥근 모양 그대로 충돌하므로, 날려 보낸 슬롭은 가장자리 밖으로 떨어진다(장외).
-func _build_arena() -> void:
-	var floor_body := StaticBody3D.new()
-	floor_body.collision_layer = Game.LAYER_WORLD
-	floor_body.collision_mask = 0
-	add_child(floor_body)
-	var col := CollisionShape3D.new()
-	var shape := CylinderShape3D.new()
-	shape.radius = ARENA_RADIUS
-	shape.height = 1.0
-	col.shape = shape
-	col.position = Vector3(0, -0.5, 0)
-	floor_body.add_child(col)
-
-	var floor_mat := Fx.mat(Color(0.12, 0.1, 0.17))
-	floor_mat.roughness = 0.85
-	var top := CylinderMesh.new()
-	top.top_radius = ARENA_RADIUS
-	top.bottom_radius = ARENA_RADIUS
-	top.height = 1.0
-	top.radial_segments = 64
-	Fx.mesh(self, top, floor_mat, Vector3(0, -0.5, 0))
-	var under := CylinderMesh.new()
-	under.top_radius = ARENA_RADIUS
-	under.bottom_radius = 3.0
-	under.height = 14.0
-	under.radial_segments = 64
-	Fx.mesh(self, under, Fx.mat(Color(0.08, 0.06, 0.12)), Vector3(0, -8.0, 0))
-
-	# 바닥의 빛나는 동심원
-	var ring_mat := Fx.mat(Color(0.55, 0.3, 1.0), 2.0, true)
-	for r in [6.0, 12.0, ARENA_RADIUS - 0.3]:
-		var ring := Fx.mesh(self, Fx.torus(r - 0.06, r + 0.06), ring_mat, Vector3(0, 0.01, 0))
-		ring.scale = Vector3(1, 0.2, 1)
-
-	# 가장자리 서버랙 (깜빡이는 불빛). 슬롭이 부딪혀 튕기도록 충돌도 있다
-	var rack_mat := Fx.mat(Color(0.1, 0.1, 0.13))
-	var count := 18
-	for i in count:
-		var ang := TAU * float(i) / float(count)
-		var p := Vector3(cos(ang), 0, sin(ang)) * (ARENA_RADIUS - 0.6)
-		if p.z < -ARENA_RADIUS * 0.7 or p.z > ARENA_RADIUS * 0.8:
-			continue  # 찻지피티 쪽과 보관함 쪽은 비워 둔다
-		var rack := StaticBody3D.new()
-		rack.collision_layer = Game.LAYER_WORLD
-		rack.collision_mask = 0
-		add_child(rack)
-		rack.position = p
-		rack.rotation.y = -ang - PI * 0.5  # 앞면(+Z)이 경기장 중앙을 보게
-		var rc := CollisionShape3D.new()
-		var rs := BoxShape3D.new()
-		rs.size = Vector3(1.4, 4.0, 1.0)
-		rc.shape = rs
-		rc.position = Vector3(0, 2.0, 0)
-		rack.add_child(rc)
-		Fx.mesh(rack, Fx.box(Vector3(1.4, 4.0, 1.0)), rack_mat, Vector3(0, 2.0, 0))
-		var light_col: Color = Color(0.4, 1.0, 0.6) if i % 3 != 0 else Color(1.0, 0.4, 0.6)
-		var blink := Fx.mat(light_col, 2.0)
-		blink_mats.append(blink)
-		for k in 4:
-			Fx.mesh(rack, Fx.box(Vector3(1.1, 0.08, 0.05)), blink, Vector3(0, 0.8 + k * 0.9, 0.52))
-
-	# 멀리 떠다니는 데이터 큐브
-	var cube_mat := Fx.mat(Color(0.5, 0.35, 1.0), 1.5)
-	for i in 40:
-		var ang := randf() * TAU
-		var dist := randf_range(40.0, 80.0)
-		var p := Vector3(cos(ang) * dist, randf_range(-15.0, 25.0), sin(ang) * dist)
-		var cube := Fx.mesh(self, Fx.box(Vector3.ONE * randf_range(0.8, 3.0)), cube_mat, p)
-		cube.rotation = Vector3(randf() * TAU, randf() * TAU, 0)
+	if not get_tree().paused:
+		pause_cd = maxf(0.0, pause_cd - delta)
+		alarm_flash = maxf(0.0, alarm_flash - delta)
+		if Game.state == Game.State.PLAYING:
+			var n := int(Game.play_time / Game.ALARM_EVERY)
+			if n > last_alarm:
+				last_alarm = n
+				_clock_alarm(n)
