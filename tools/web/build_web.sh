@@ -22,7 +22,11 @@ cp build/web/index.js build/web/index.audio.worklet.js build/web/index.audio.pos
 gzip -9 -c build/web/index.wasm > "$OUT/index.wasm.gz"
 gzip -9 -c build/web/index.pck > "$OUT/index.pck.gz"
 cp tools/web/splash.jpg "$OUT/splash.jpg"
-cp assets/fonts/DoHyeon-Regular.ttf assets/fonts/DoHyeon-OFL.txt "$OUT/"
+# 불러오기 화면 글꼴: 갈무리11에서 shell.html에 쓰는 글자만 남긴 작은 파일 (8KB).
+# shell.html 글자를 바꾸면 다시 만든다 (fonttools + brotli 필요):
+#   pyftsubset assets/fonts/Galmuri11.ttf --text-file=tools/web/shell.html --flavor=woff2 \
+#     --output-file=tools/web/galmuri11-load.woff2
+cp tools/web/galmuri11-load.woff2 assets/fonts/Galmuri-OFL.txt "$OUT/"
 
 PCK_SIZE=$(wc -c < build/web/index.pck | tr -d ' ')
 WASM_SIZE=$(wc -c < build/web/index.wasm | tr -d ' ')

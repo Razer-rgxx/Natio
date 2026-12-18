@@ -1,50 +1,96 @@
 extends CanvasLayer
-## 화면 UI: 보스 버전/체력, 슬롭 수위/마나/Regenerate, 연쇄, 조준점(손 커서), 손 인식 상태,
-## 시작/일시정지/프롬프트 카드(업그레이드)/결과 화면.
+## 화면 UI: 점수, 버틴 시간과 쏟는 양 단계, 찻지피티 대사 자막, 슬롭 수위/마나/Regenerate, 연쇄,
+## 조준점(손 커서), 손 인식 상태, 시작/일시정지/프롬프트 카드(업그레이드)/결과 화면.
 ##
-## 글꼴 규칙: 사람(플레이어) 쪽 글자는 손으로 쓴 느낌(Game.font 도현체, Game.font_hand 동해독도체),
-## 찻지피티 대사만 매끈한 글꼴(Game.font_ai). 시작 화면은 종이에 직접 써서 붙인 전단지처럼 만든다.
-## 조작 설명은 시작 화면에만 둔다 (게임 중 화면 아래 설명 줄은 없음).
+## 모양: 옛날 PC 게임 창처럼 각진 픽셀 창 + 갈무리 글꼴. 둥근 모서리·흐린 그림자·기울기 없음.
+## 글자 크기는 픽셀이 고르게 나오는 배수만 쓴다 (갈무리11 = 24/36/48/72, 갈무리9 = 20).
+## 조작 설명과 규칙은 시작 화면에만 둔다 (게임 중 화면 아래 설명 줄은 없음).
 
-const PAPER := Color(0.95, 0.92, 0.85)
-const CARD_PAPER := Color(0.98, 0.97, 0.93)
-const NOTE_YELLOW := Color(0.98, 0.84, 0.3)
-const INK := Color(0.11, 0.09, 0.08)
-const INK_SOFT := Color(0.38, 0.34, 0.3)
-const RED := Color(0.82, 0.2, 0.16)
-const GREEN_INK := Color(0.1, 0.42, 0.24)
-const CREAM := Color(1.0, 0.94, 0.8)
-const CARD_SIZE := Vector2i(320, 250)
+const BG := Color(0.06, 0.05, 0.1, 0.95)
+const LINE := Color(0.9, 0.86, 0.78)
+const TEXT := Color(0.94, 0.91, 0.85)
+const DIM := Color(0.62, 0.59, 0.66)
+const ACCENT := Color(1.0, 0.76, 0.24)
+const RED := Color(0.96, 0.33, 0.27)
+const GREEN := Color(0.5, 0.9, 0.55)
+const PINK := Color(0.98, 0.5, 0.74)
+const BLUE := Color(0.4, 0.65, 1.0)
+const CARD_SIZE := Vector2i(320, 260)
 
 ## 시작 화면 규칙 (줄이지 말 것: 게임 규칙은 여기서만 설명한다)
 const RULES := [
-	"찻지피티가 슬롭을 쉬지 않고 쏟아붓는다. 바닥에 쌓일수록 슬롭 수위가 오르고, 100%에서 3초를 넘기면 그대로 파묻힌다.",
-	"불덩이로 더미째 날려 버려라. 염력으로 한 무더기 집어서 찻지피티한테 도로 던져 줘도 된다.",
-	"더미 사이로 흰 빛줄기가 솟으면 사진이다. 사람이 만든 진짜면 보관함으로 구해 내자. 500점에, 주변 슬롭까지 치워 준다.",
+	"찻지피티가 슬롭을 쉬지 않고 쏟아붓는다. 시간이 갈수록 더 많이 쏟는다.",
+	"바닥에 쌓인 슬롭만큼 수위가 오른다. 수위 100%에서 3초를 넘기면 파묻혀서 끝.",
+	"번개, 불덩이, 돌풍으로 더미째 박살 내라. 염력으로 한 무더기 집어서 찻지피티 입에 도로 던져 넣어도 된다.",
+	"더미 사이로 흰 빛줄기가 솟으면 사진이다. 사람이 만든 진짜면 보관함으로 구하자. 500점에, 주변 슬롭까지 치워 준다.",
 	"AI가 만든 가짜를 보관하거나 진짜를 부수면 수위가 확 오른다. 다리 개수, 해 개수를 잘 볼 것.",
-	"쓰러뜨리면 더 센 버전으로 업데이트해서 돌아온다. 그 사이에 프롬프트 카드를 한 장 골라 마법을 키운다.",
+	"슬롭을 많이 부술 때마다 프롬프트 카드를 한 장 골라 마법을 키운다.",
 ]
 ## 마우스 조작: 짧은 것은 두 칸씩, 긴 것은 한 줄씩
-const KEYS_SHORT := [["WASD", "걷기"], ["Shift", "대시"], ["좌클릭", "번개"], ["Q", "AI 판별 도장"], ["Esc", "일시정지"]]
+const KEYS_SHORT := [["WASD", "걷기"], ["Shift", "대시"], ["좌클릭", "번개"], ["Q", "AI 판별"], ["Space", "점프"], ["Esc", "일시정지"]]
 const KEYS_LONG := [
 	["꾹 눌렀다 떼기", "불덩이. 오래 누를수록 크게 터진다"],
+	["우클릭", "돌풍. 앞쪽 슬롭을 한꺼번에 날린다. 사진을 들고 있으면 보관함으로"],
 	["E", "누르는 동안 한 무더기 집기, 떼면 던지기"],
-	["우클릭", "누르는 동안 방어막. 사진을 들고 있으면 보관함으로"],
 	["R", "Regenerate. 게이지가 차면 경기장을 싹 쓸어버린다"],
 ]
 const GESTURES := [
-	["검지", "번개"], ["주먹 쥐었다 펴기", "불덩이"], ["락앤롤", "잡기, 풀면 던지기"], ["손바닥", "방어막"],
+	["검지", "번개"], ["주먹 쥐었다 펴기", "불덩이"], ["손바닥", "돌풍"], ["락앤롤", "잡기, 풀면 던지기"],
 	["브이", "AI 판별"], ["엄지 아래", "Regenerate"], ["사진 들고 엄지 위", "보관"],
 ]
 
 const GESTURE_COLORS := {
 	"Closed_Fist": Color(1.0, 0.6, 0.25),
-	"Open_Palm": Color(0.45, 0.75, 1.0),
+	"Open_Palm": Color(0.6, 0.9, 1.0),
 	"Pointing_Up": Color(0.6, 0.9, 1.0),
 	"Victory": Color(1.0, 0.85, 0.3),
 	"Thumb_Up": Color(0.6, 1.0, 0.7),
 	"Thumb_Down": Color(0.5, 1.0, 0.65),
 }
+
+
+## 픽셀 창 테두리: 각진 테두리, 계단 모양 모서리, 번지지 않는 그림자
+class PixelFrame extends StyleBox:
+	var bg := Color(0.06, 0.05, 0.1, 0.95)
+	var line := Color(0.9, 0.86, 0.78)
+	var width := 4
+	var shadow := 6
+
+	func _draw(ci: RID, r: Rect2) -> void:
+		if shadow > 0:
+			_notched(ci, Rect2(r.position + Vector2(shadow, shadow), r.size), width, Color(0, 0, 0, 0.6))
+		if width > 0:
+			_notched(ci, r, width, line)
+		_notched(ci, r.grow(-width), width * 0.5, bg)
+
+	func _notched(ci: RID, r: Rect2, n: float, c: Color) -> void:
+		RenderingServer.canvas_item_add_rect(ci, Rect2(r.position.x + n, r.position.y, r.size.x - 2.0 * n, r.size.y), c)
+		RenderingServer.canvas_item_add_rect(ci, Rect2(r.position.x, r.position.y + n, r.size.x, r.size.y - 2.0 * n), c)
+
+
+## 칸으로 나뉜 막대 (수위, 마나, Regenerate, 단계)
+class SegBar extends Control:
+	var value := 0.0          # 0~1
+	var segments := 20
+	var seg_w := 12
+	var gap := 2
+	var fill := Color(1, 1, 1)
+	var empty := Color(1, 1, 1, 0.1)
+
+	func setup(n: int, w: int, h: int, c: Color) -> void:
+		segments = n
+		seg_w = w
+		fill = c
+		custom_minimum_size = Vector2(4 + n * w + (n - 1) * gap, h)
+		size = custom_minimum_size
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.75))
+		var lit := value * segments
+		for i in segments:
+			var on := float(i) + 0.5 < lit
+			draw_rect(Rect2(2 + i * (seg_w + gap), 2, seg_w, size.y - 4), fill if on else empty)
 
 
 ## 조준점. 마우스면 가운데 십자, 손이면 손 위치를 따라다니는 고리.
@@ -77,125 +123,39 @@ class Cursor extends Control:
 					draw_arc(Vector2.ZERO, rad, a, a + 0.9, 12, purple, 3.0, true)
 
 
-## 손으로 찢은 종이 한 장: 그림자, 울퉁불퉁한 가장자리, 마스킹테이프
-class Paper extends Control:
-	var color := Color(0.95, 0.92, 0.85)
-	var tape := true
-	var seed_value := 1
-	var _poly := PackedVector2Array()
-
-	func _ready() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		resized.connect(_rebuild)
-		_rebuild()
-
-	func _rebuild() -> void:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = seed_value
-		var pts := PackedVector2Array()
-		var w := size.x
-		var h := size.y
-		var step := 14.0
-		# 위아래는 찢은 것처럼 더 울퉁불퉁, 양옆은 거의 곧게
-		var x := 0.0
-		while x < w:
-			pts.append(Vector2(x, rng.randf_range(-1.0, 4.0)))
-			x += step * rng.randf_range(0.6, 1.4)
-		var y := 0.0
-		while y < h:
-			pts.append(Vector2(w + rng.randf_range(-1.5, 0.8), y))
-			y += step * 2.0
-		x = w
-		while x > 0.0:
-			pts.append(Vector2(x, h + rng.randf_range(-4.0, 1.0)))
-			x -= step * rng.randf_range(0.6, 1.4)
-		y = h
-		while y > 0.0:
-			pts.append(Vector2(rng.randf_range(-0.8, 1.5), y))
-			y -= step * 2.0
-		_poly = pts
-		queue_redraw()
-
-	func _draw() -> void:
-		if _poly.size() < 3:
-			return
-		var shadow := PackedVector2Array()
-		for p in _poly:
-			shadow.append(p + Vector2(8, 11))
-		draw_colored_polygon(shadow, Color(0, 0, 0, 0.45))
-		draw_colored_polygon(_poly, color)
-		if tape:
-			_tape(Vector2(26, 4), -0.5)
-			_tape(Vector2(size.x - 26, 2), 0.42)
-
-	func _tape(at: Vector2, ang: float) -> void:
-		var tw := 104.0
-		var th := 30.0
-		draw_set_transform(at, ang, Vector2.ONE)
-		var pts := PackedVector2Array([
-			Vector2(-tw * 0.5, -th * 0.5), Vector2(tw * 0.5, -th * 0.5 + 2.0), Vector2(tw * 0.5 - 4.0, -3.0),
-			Vector2(tw * 0.5 + 1.0, th * 0.5), Vector2(-tw * 0.5 + 1.0, th * 0.5 - 1.0), Vector2(-tw * 0.5 + 5.0, 3.0),
-		])
-		draw_colored_polygon(pts, Color(0.95, 0.89, 0.68, 0.78))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-## 매직으로 두 번 그은 밑줄
-class Scribble extends Control:
-	var color := Color(0.82, 0.2, 0.16)
-
-	func _draw() -> void:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 11
-		var n := 28
-		var a := PackedVector2Array()
-		for i in n + 1:
-			a.append(Vector2(size.x * i / n, size.y * 0.35 + sin(i * 0.7) * 1.5 + rng.randf_range(-1.2, 1.2) - i * 0.12))
-		draw_polyline(a, color, 7.0, true)
-		var b := PackedVector2Array()
-		for i in range(n, 6, -1):
-			b.append(Vector2(size.x * i / n - 10.0, size.y * 0.85 + rng.randf_range(-1.2, 1.2) - i * 0.05))
-		draw_polyline(b, color, 4.5, true)
-
-
-## 빨간 고무 도장 테두리
-class StampBox extends Control:
-	var color := Color(0.82, 0.2, 0.16, 0.88)
-
-	func _draw() -> void:
-		var r := Rect2(Vector2.ZERO, size)
-		draw_rect(r, color, false, 5.0)
-		draw_rect(r.grow(-8.0), color, false, 2.0)
-
-
 var root: Control
-var boss_name: Label
-var boss_bar: ProgressBar
 var subtitle: Label
+var subtitle_box: PanelContainer
+var time_label: Label
+var stage_label: Label
+var stage_bar: SegBar
 var level_label: Label
-var level_bar: ProgressBar
-var level_fill: StyleBoxFlat
+var level_bar: SegBar
 var combo_label: Label
+var combo_mult_label: Label
+var combo_box: VBoxContainer
 var bury_rect: ColorRect
-var mana_bar: ProgressBar
-var gauge_bar: ProgressBar
+var mana_bar: SegBar
+var gauge_bar: SegBar
 var gauge_label: Label
 var score_label: Label
 var stat_label: Label
+var card_label: Label
 var popup_label: Label
 var hand_status: Label
 var upgrades_label: Label
 var cursor: Cursor
 var cursor_label: Label
-var charge_bar: ProgressBar
+var charge_bar: SegBar
 var hurt_rect: ColorRect
 var hud_group: Control
 var title_panel: Control
-var start_note: Paper
 var title_hand_note: Label
+var best_label: Label
 var start_label: Label
 var pause_panel: Control
 var pause_label: Label
+var pause_stats: Label
 var upgrade_panel: Control
 var upgrade_title: Label
 var upgrade_sub: Label
@@ -203,10 +163,11 @@ var upgrade_footer: Label
 var card_row: HBoxContainer
 var cards: Array[PanelContainer] = []
 var card_hover := -1
-var card_style: StyleBoxFlat
-var card_hi_style: StyleBoxFlat
+var card_style: PixelFrame
+var card_hi_style: PixelFrame
 var result_panel: Control
 var result_title: Label
+var result_record: Label
 var result_grid: GridContainer
 var result_hint: Label
 var copy_button: Button
@@ -251,12 +212,12 @@ func _ready() -> void:
 	_build_result()
 
 	# 손 인식 상태는 어느 화면에서나 보이게 맨 위에 (웹판은 손 인식이 없어서 안 보임)
-	hand_status = _label("", 18, Color(0.8, 0.85, 1.0))
+	hand_status = _text("", 20, TEXT, Game.font_small, 2)
 	hand_status.anchor_left = 1.0
 	hand_status.anchor_right = 1.0
 	hand_status.offset_left = -520
 	hand_status.offset_right = -18
-	hand_status.offset_top = 10
+	hand_status.offset_top = 12
 	hand_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hand_status.visible = not Hand.web
 	root.add_child(hand_status)
@@ -272,51 +233,87 @@ func _ready() -> void:
 
 # --- 만들기 ---
 
-## 게임 화면 위에 띄우는 글자 (검은 테두리)
-func _label(text: String, size: int, color := Color(1, 1, 1), font: Font = null) -> Label:
+## 글자. shadow > 0 이면 그만큼 오른쪽 아래로 까만 그림자 (게임 화면 위에 바로 쓰는 글자)
+func _text(text: String, size: int, color := TEXT, font: Font = null, shadow := 0) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_override("font", font if font != null else Game.font)
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	l.add_theme_constant_override("outline_size", maxi(4, int(size / 6.0)))
+	if shadow > 0:
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+		l.add_theme_constant_override("shadow_offset_x", shadow)
+		l.add_theme_constant_override("shadow_offset_y", shadow)
+		l.add_theme_constant_override("shadow_outline_size", 0)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
 
-## 종이 위에 쓰는 글자 (테두리 없음)
-func _ink(text: String, size: int, color := INK, font: Font = null) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_override("font", font if font != null else Game.font)
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", color)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+## 여러 줄로 감기는 글자 (한글이 낱말 중간에서 안 끊기게)
+func _wrap(text: String, size: int, width: float, color := TEXT, font: Font = null) -> Label:
+	var l := _text(Game.keep_words(text), size, color, font)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(width, 0)
 	return l
 
 
-## 키보드 키 / 손동작 이름표. 키는 까만 키캡, 손동작은 빨간 테두리.
-func _key(text: String, gesture := false) -> PanelContainer:
+func _frame(line := LINE, width := 4, shadow := 6, bg := BG, margin := 18) -> PixelFrame:
+	var f := PixelFrame.new()
+	f.line = line
+	f.width = width
+	f.shadow = shadow
+	f.bg = bg
+	f.set_content_margin_all(margin)
+	return f
+
+
+func _window(parent: Control, style: StyleBox = null) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var sb := StyleBoxFlat.new()
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 9
-	sb.content_margin_right = 9
-	sb.content_margin_top = 1
-	sb.content_margin_bottom = 3
-	if gesture:
-		sb.bg_color = Color(0, 0, 0, 0)
-		sb.border_color = RED
-		sb.set_border_width_all(2)
-	else:
-		sb.bg_color = INK
-		sb.border_color = Color(0.0, 0.0, 0.0)
-		sb.border_width_bottom = 3
-	p.add_theme_stylebox_override("panel", sb)
-	p.add_child(_ink(text, 18, RED if gesture else CARD_PAPER))
+	p.add_theme_stylebox_override("panel", style if style != null else _frame())
+	parent.add_child(p)
+	return p
+
+
+func _vbox(parent: Control, sep := 8) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", sep)
+	parent.add_child(v)
+	return v
+
+
+func _hbox(parent: Control, sep := 10) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", sep)
+	parent.add_child(h)
+	return h
+
+
+## 창 제목: 노란 글씨 + 아래 가는 줄
+func _heading(parent: Control, text: String, color := ACCENT) -> void:
+	parent.add_child(_text(text, 24, color, Game.font_bold))
+	var rule := ColorRect.new()
+	rule.color = Color(LINE, 0.35)
+	rule.custom_minimum_size = Vector2(0, 2)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(rule)
+
+
+## 키 / 손동작 이름표: 각진 테두리 안에 글자. 키는 노랑, 손동작은 분홍.
+func _key(text: String, gesture := false) -> PanelContainer:
+	var c := PINK if gesture else ACCENT
+	var f := _frame(c, 2, 0, Color(0, 0, 0, 0.5), 0)
+	f.content_margin_left = 8
+	f.content_margin_right = 8
+	f.content_margin_top = 2
+	f.content_margin_bottom = 2
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	p.add_theme_stylebox_override("panel", f)
+	p.add_child(_text(text, 20, c, Game.font_small))
 	return p
 
 
@@ -326,58 +323,35 @@ func _key_row(key: String, desc: String, desc_width: float, gesture := false) ->
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 10)
 	row.add_child(_key(key, gesture))
-	var d := _ink(Game.keep_words(desc), 20, INK)
-	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	d.custom_minimum_size = Vector2(desc_width, 0)
+	var d := _wrap(desc, 20, desc_width, TEXT, Game.font_small)
 	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d.custom_minimum_size.y = 28
 	d.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(d)
 	return row
 
 
-func _paper(color: Color, seed_value: int, tape := true) -> Paper:
-	var p := Paper.new()
-	p.color = color
-	p.seed_value = seed_value
-	p.tape = tape
-	return p
-
-
-func _bar(fill: Color, min_size: Vector2) -> ProgressBar:
-	var bar := ProgressBar.new()
-	bar.show_percentage = false
-	bar.custom_minimum_size = min_size
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0, 0, 0, 0.55)
-	bg.set_corner_radius_all(5)
-	var fg := StyleBoxFlat.new()
-	fg.bg_color = fill
-	fg.set_corner_radius_all(5)
-	bar.add_theme_stylebox_override("background", bg)
-	bar.add_theme_stylebox_override("fill", fg)
-	return bar
+func _seg(n: int, w: int, h: int, c: Color) -> SegBar:
+	var b := SegBar.new()
+	b.setup(n, w, h, c)
+	return b
 
 
 func _full_overlay(alpha: float) -> ColorRect:
 	var bg := ColorRect.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.04, 0.02, 0.08, alpha)
+	bg.color = Color(0.03, 0.02, 0.06, alpha)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bg)
 	return bg
 
 
-func _centered_column(parent: Control) -> VBoxContainer:
+func _center(parent: Control) -> CenterContainer:
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(center)
-	var col := VBoxContainer.new()
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_theme_constant_override("separation", 10)
-	center.add_child(col)
-	return col
+	return center
 
 
 func _centered(l: Label) -> Label:
@@ -385,102 +359,124 @@ func _centered(l: Label) -> Label:
 	return l
 
 
-## 종이 카드 모양 (프롬프트 카드, 결과 카드)
-func _paper_box(bg: Color, border: Color, width: int) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(width)
-	sb.set_corner_radius_all(3)
-	sb.set_content_margin_all(22)
-	sb.shadow_color = Color(0, 0, 0, 0.45)
-	sb.shadow_size = 2
-	sb.shadow_offset = Vector2(8, 11)
-	return sb
+## 픽셀 창 버튼 (마우스를 올리면 노란 테두리, 누르면 노랑 바탕)
+func _button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(192, 56)
+	b.add_theme_font_override("font", Game.font_bold)
+	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_stylebox_override("normal", _frame(LINE, 4, 4, BG, 8))
+	b.add_theme_stylebox_override("hover", _frame(ACCENT, 4, 4, Color(0.14, 0.11, 0.2), 8))
+	b.add_theme_stylebox_override("pressed", _frame(ACCENT, 4, 0, ACCENT, 8))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_color_override("font_color", TEXT)
+	b.add_theme_color_override("font_hover_color", ACCENT)
+	b.add_theme_color_override("font_pressed_color", BG)
+	b.add_theme_color_override("font_focus_color", TEXT)
+	return b
 
 
 func _build_hud() -> void:
-	# 위: 보스 버전 이름 + 체력 + 대사 자막
+	# 왼쪽 위: 점수 + 박살/구출 + 다음 카드
+	var tl := _window(hud_group, _frame(LINE, 0, 0, Color(0, 0, 0, 0.55), 12))
+	tl.position = Vector2(16, 14)
+	var tlv := _vbox(tl, 2)
+	score_label = _text("0", 36, TEXT, Game.font_bold)
+	tlv.add_child(score_label)
+	stat_label = _text("", 20, DIM, Game.font_small)
+	tlv.add_child(stat_label)
+	card_label = _text("", 20, ACCENT, Game.font_small)
+	tlv.add_child(card_label)
+
+	# 위 가운데: 버틴 시간 + 쏟는 양 단계 + 찻지피티 대사 자막
 	var top := VBoxContainer.new()
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.alignment = BoxContainer.ALIGNMENT_BEGIN
 	top.anchor_left = 0.5
 	top.anchor_right = 0.5
-	top.offset_left = -340
-	top.offset_right = 340
-	top.offset_top = 12
+	top.offset_left = -400
+	top.offset_right = 400
+	top.offset_top = 10
+	top.add_theme_constant_override("separation", 4)
 	hud_group.add_child(top)
-	boss_name = _centered(_label("찻지피티", 26, Color(0.95, 0.9, 1.0)))
-	top.add_child(boss_name)
-	boss_bar = _bar(Color(0.9, 0.25, 0.45), Vector2(680, 18))
-	top.add_child(boss_bar)
-	# 찻지피티 대사는 찻지피티 창과 같은 매끈한 글꼴로
-	subtitle = _centered(_label("", 22, Color(1, 1, 1), Game.font_ai))
-	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	top.add_child(subtitle)
-
-	# 왼쪽 위: 점수 + 박살/구출
-	var tl := VBoxContainer.new()
-	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tl.position = Vector2(20, 8)
-	tl.add_theme_constant_override("separation", -4)
-	hud_group.add_child(tl)
-	score_label = _label("", 36, CREAM)
-	tl.add_child(score_label)
-	stat_label = _label("", 20, Color(1, 1, 1, 0.85))
-	tl.add_child(stat_label)
+	time_label = _centered(_text("0:00", 36, TEXT, Game.font_bold, 3))
+	top.add_child(time_label)
+	var stage_row := HBoxContainer.new()
+	stage_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stage_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	stage_row.add_theme_constant_override("separation", 10)
+	top.add_child(stage_row)
+	stage_label = _text("", 20, Color(1.0, 0.7, 0.55), Game.font_small, 2)
+	stage_row.add_child(stage_label)
+	stage_bar = _seg(Game.STAGE_BAR, 10, 14, Color(1.0, 0.55, 0.4))
+	stage_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	stage_row.add_child(stage_bar)
+	var sub_center := CenterContainer.new()
+	sub_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(sub_center)
+	subtitle_box = _window(sub_center, _frame(LINE, 0, 0, Color(0, 0, 0, 0.6), 8))
+	subtitle = _wrap("", 20, 720, TEXT, Game.font_small)
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle_box.add_child(subtitle)
 
 	# 오른쪽 가운데: 연쇄
-	combo_label = _label("", 64, Color(1.0, 0.7, 0.25), Game.font_hand)
-	combo_label.anchor_left = 1.0
-	combo_label.anchor_right = 1.0
-	combo_label.anchor_top = 0.42
-	combo_label.anchor_bottom = 0.42
-	combo_label.offset_left = -330
-	combo_label.offset_right = -30
-	combo_label.offset_top = -60
-	combo_label.offset_bottom = 60
+	combo_box = VBoxContainer.new()
+	combo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	combo_box.anchor_left = 1.0
+	combo_box.anchor_right = 1.0
+	combo_box.anchor_top = 0.42
+	combo_box.anchor_bottom = 0.42
+	combo_box.offset_left = -330
+	combo_box.offset_right = -30
+	combo_box.offset_top = -60
+	combo_box.offset_bottom = 60
+	combo_box.add_theme_constant_override("separation", 0)
+	combo_box.modulate.a = 0.0
+	hud_group.add_child(combo_box)
+	combo_label = _text("", 48, ACCENT, Game.font_bold, 4)
 	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	combo_label.add_theme_constant_override("line_spacing", -14)
-	hud_group.add_child(combo_label)
+	combo_box.add_child(combo_label)
+	combo_mult_label = _text("", 36, Color(1.0, 0.55, 0.3), Game.font_bold, 3)
+	combo_mult_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	combo_box.add_child(combo_mult_label)
 
 	# 왼쪽 아래: 슬롭 수위 / 마나 / Regenerate
-	var bl := VBoxContainer.new()
-	bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bl := _window(hud_group, _frame(LINE, 0, 0, Color(0, 0, 0, 0.55), 12))
 	bl.anchor_top = 1.0
 	bl.anchor_bottom = 1.0
-	bl.offset_left = 20
-	bl.offset_right = 420
-	bl.offset_top = -230
-	bl.offset_bottom = -20
-	bl.alignment = BoxContainer.ALIGNMENT_END
-	bl.add_theme_constant_override("separation", 6)
-	hud_group.add_child(bl)
-	level_label = _label("", 26, Color(1.0, 0.85, 0.9))
-	bl.add_child(level_label)
-	level_bar = _bar(Color(0.95, 0.4, 0.7), Vector2(380, 24))
-	level_bar.max_value = 1.0
-	level_fill = level_bar.get_theme_stylebox("fill") as StyleBoxFlat
-	bl.add_child(level_bar)
-	bl.add_child(_label(" ", 4))
-	bl.add_child(_label("마나", 19, Color(0.7, 0.85, 1.0)))
-	mana_bar = _bar(Color(0.3, 0.6, 1.0), Vector2(320, 14))
-	mana_bar.max_value = Game.MAX_MANA
-	bl.add_child(mana_bar)
-	gauge_label = _label("Regenerate (R)", 19, Color(0.6, 1.0, 0.75))
-	bl.add_child(gauge_label)
-	gauge_bar = _bar(Color(0.35, 0.95, 0.6), Vector2(320, 14))
-	gauge_bar.max_value = Game.GAUGE_MAX
-	bl.add_child(gauge_bar)
+	bl.offset_left = 16
+	bl.offset_bottom = -16
+	bl.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var blv := _vbox(bl, 4)
+	level_label = _text("", 24, TEXT, Game.font_bold)
+	blv.add_child(level_label)
+	level_bar = _seg(25, 12, 22, PINK)
+	blv.add_child(level_bar)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 4)
+	blv.add_child(gap)
+	var mana_row := _hbox(blv, 10)
+	var ml := _text("마나", 20, BLUE, Game.font_small)
+	ml.custom_minimum_size = Vector2(60, 0)
+	mana_row.add_child(ml)
+	mana_bar = _seg(20, 12, 14, BLUE)
+	mana_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mana_row.add_child(mana_bar)
+	gauge_label = _text("Regenerate (R)", 20, GREEN, Game.font_small)
+	blv.add_child(gauge_label)
+	gauge_bar = _seg(25, 12, 14, GREEN)
+	blv.add_child(gauge_bar)
 
 	# 오른쪽 아래: 적용된 프롬프트
-	upgrades_label = _label("", 18, Color(0.75, 1.0, 0.85, 0.9))
+	upgrades_label = _text("", 20, Color(0.7, 1.0, 0.75), Game.font_small, 2)
 	upgrades_label.anchor_left = 1.0
 	upgrades_label.anchor_right = 1.0
 	upgrades_label.anchor_top = 1.0
 	upgrades_label.anchor_bottom = 1.0
-	upgrades_label.offset_left = -420
+	upgrades_label.offset_left = -460
 	upgrades_label.offset_right = -18
-	upgrades_label.offset_top = -230
+	upgrades_label.offset_top = -260
 	upgrades_label.offset_bottom = -18
 	upgrades_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	upgrades_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
@@ -490,220 +486,167 @@ func _build_hud() -> void:
 	cursor = Cursor.new()
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_group.add_child(cursor)
-	charge_bar = _bar(Color(1.0, 0.55, 0.15), Vector2(80, 6))
-	charge_bar.max_value = 1.0
-	charge_bar.position = Vector2(-40, 40)
-	charge_bar.size = Vector2(80, 6)
+	charge_bar = _seg(10, 6, 10, Color(1.0, 0.55, 0.15))
+	charge_bar.position = Vector2(-charge_bar.size.x * 0.5, 40)
 	cursor.add_child(charge_bar)
-	cursor_label = _label("", 19, Color(0.9, 0.8, 1.0))
+	cursor_label = _text("", 20, Color(0.9, 0.8, 1.0), Game.font_small, 2)
 	cursor_label.position = Vector2(40, -14)
-	cursor_label.size = Vector2(320, 28)
+	cursor_label.size = Vector2(360, 28)
 	cursor.add_child(cursor_label)
 
-	# 알림 (화면 위쪽 1/3). 붓펜 글씨로 크게
-	popup_label = _centered(_label("", 50, Color(1, 1, 1), Game.font_hand))
+	# 알림 (화면 위쪽 1/3)
+	popup_label = _centered(_text("", 36, TEXT, Game.font_bold, 3))
 	popup_label.anchor_left = 0.0
 	popup_label.anchor_right = 1.0
 	popup_label.anchor_top = 0.3
 	popup_label.anchor_bottom = 0.3
-	popup_label.offset_top = -36
-	popup_label.offset_bottom = 36
+	popup_label.offset_top = -30
+	popup_label.offset_bottom = 30
 	hud_group.add_child(popup_label)
 
 
-## 시작 화면: 경기장 위에 붙인 전단지(제목 + 규칙)와 조작법 카드, 노란 메모지(시작)
+## 시작 화면: 위에 제목, 왼쪽 규칙 창, 오른쪽 조작 창, 아래 시작 안내
 func _build_title() -> void:
-	title_panel = _full_overlay(0.45)
+	title_panel = _full_overlay(0.6)
 
-	# 왼쪽 전단지
-	var flyer := _paper(PAPER, 3)
-	flyer.anchor_top = 0.5
-	flyer.anchor_bottom = 0.5
-	flyer.offset_left = 34
-	flyer.offset_right = 34 + 610
-	flyer.offset_top = -334
-	flyer.offset_bottom = 334
-	flyer.pivot_offset = Vector2(305, 334)
-	flyer.rotation = deg_to_rad(-1.4)
-	title_panel.add_child(flyer)
+	var logo := HBoxContainer.new()
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo.position = Vector2(40, 22)
+	logo.add_theme_constant_override("separation", 24)
+	title_panel.add_child(logo)
+	logo.add_child(_text("찻지피티", 72, TEXT, Game.font_bold, 6))
+	logo.add_child(_text("슬롭 파괴", 72, RED, Game.font_bold, 6))
 
-	var t1 := _ink("찻지피티", 92, INK, Game.font_hand)
-	t1.position = Vector2(40, 6)
-	flyer.add_child(t1)
-	var t2 := _ink("슬롭 파괴", 150, RED, Game.font_hand)
-	t2.position = Vector2(30, 62)
-	flyer.add_child(t2)
-	var line := Scribble.new()
-	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	line.position = Vector2(40, 214)
-	line.size = Vector2(380, 20)
-	flyer.add_child(line)
+	best_label = _text("", 20, DIM, Game.font_small)
+	best_label.anchor_left = 1.0
+	best_label.anchor_right = 1.0
+	best_label.offset_left = -560
+	best_label.offset_right = -40
+	best_label.offset_top = 56
+	best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	title_panel.add_child(best_label)
 
-	# "무엇이든 물어보세요"에 대한 대답 도장
-	var stamp := StampBox.new()
-	stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stamp.position = Vector2(400, 58)
-	stamp.size = Vector2(176, 74)
-	stamp.pivot_offset = stamp.size * 0.5
-	stamp.rotation = deg_to_rad(11)
-	flyer.add_child(stamp)
-	var stamp_text := _ink("안 물어봤음", 46, Color(0.82, 0.2, 0.16, 0.9), Game.font_hand)
-	stamp_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stamp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stamp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	stamp.add_child(stamp_text)
-
-	var rules := VBoxContainer.new()
-	rules.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rules.position = Vector2(36, 248)
-	rules.size = Vector2(540, 0)
-	rules.add_theme_constant_override("separation", 13)
-	flyer.add_child(rules)
+	# 왼쪽: 규칙
+	var rules_win := _window(title_panel)
+	rules_win.position = Vector2(40, 122)
+	rules_win.custom_minimum_size = Vector2(620, 520)
+	var rv := _vbox(rules_win, 16)
+	_heading(rv, "규칙")
 	for i in RULES.size():
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_theme_constant_override("separation", 12)
-		var num := _ink(str(i + 1), 40, RED, Game.font_hand)
-		num.custom_minimum_size = Vector2(22, 0)
-		num.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		var row := _hbox(rv, 10)
+		var num := _text("%d." % (i + 1), 20, ACCENT, Game.font_small)
+		num.custom_minimum_size = Vector2(26, 0)
+		num.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(num)
-		var text := _ink(Game.keep_words(RULES[i]), 22, INK)
-		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		text.custom_minimum_size = Vector2(500, 0)
-		text.add_theme_constant_override("line_spacing", 1)
+		var text := _wrap(RULES[i], 20, 540, TEXT, Game.font_small)
+		text.add_theme_constant_override("line_spacing", 4)
 		row.add_child(text)
-		rules.add_child(row)
 
-	# 오른쪽 조작법 카드
-	var card := _paper(CARD_PAPER, 9)
-	card.anchor_left = 1.0
-	card.anchor_right = 1.0
-	card.anchor_top = 0.5
-	card.anchor_bottom = 0.5
-	card.offset_left = -34 - 530
-	card.offset_right = -34
-	card.offset_top = -330
-	card.offset_bottom = 74 if Hand.web else 262
-	card.pivot_offset = Vector2(265, 300)
-	card.rotation = deg_to_rad(1.3)
-	title_panel.add_child(card)
-
-	var col := VBoxContainer.new()
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.position = Vector2(30, 14)
-	col.size = Vector2(470, 0)
-	col.add_theme_constant_override("separation", 8)
-	card.add_child(col)
-	col.add_child(_ink("조작법", 56, INK, Game.font_hand))
+	# 오른쪽: 조작
+	var keys_win := _window(title_panel)
+	keys_win.anchor_left = 1.0
+	keys_win.anchor_right = 1.0
+	keys_win.offset_left = -40 - 548
+	keys_win.offset_right = -40
+	keys_win.offset_top = 122
+	keys_win.custom_minimum_size = Vector2(548, 520)
+	var kv := _vbox(keys_win, 8)
+	_heading(kv, "조작 (마우스·키보드)")
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 8)
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 6)
 	for k in KEYS_SHORT:
-		grid.add_child(_key_row(k[0], k[1], 120))
-	col.add_child(grid)
+		grid.add_child(_key_row(k[0], k[1], 140))
+	kv.add_child(grid)
 	for k in KEYS_LONG:
-		col.add_child(_key_row(k[0], k[1], 300))
+		kv.add_child(_key_row(k[0], k[1], 300))
 
 	if Hand.web:
-		var note := _ink("웹캠 손동작은 PC판(Godot)에서만 된다", 18, INK_SOFT)
-		col.add_child(note)
+		var note := _wrap("웹캠 손동작은 PC판(Godot)에서만 된다", 20, 500, DIM, Game.font_small)
+		kv.add_child(note)
 	else:
-		var head := HBoxContainer.new()
-		head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		head.add_theme_constant_override("separation", 14)
-		head.add_child(_ink("손동작", 44, INK, Game.font_hand))
-		title_hand_note = _ink("H를 누르면 웹캠이 켜진다", 18, INK_SOFT)
+		var gap := Control.new()
+		gap.custom_minimum_size = Vector2(0, 2)
+		kv.add_child(gap)
+		var head := _hbox(kv, 14)
+		head.add_child(_text("손동작", 24, PINK, Game.font_bold))
+		title_hand_note = _text("H를 누르면 웹캠이 켜진다", 20, DIM, Game.font_small)
 		title_hand_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(title_hand_note)
-		col.add_child(head)
 		var g2 := GridContainer.new()
 		g2.columns = 2
 		g2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		g2.add_theme_constant_override("h_separation", 18)
+		g2.add_theme_constant_override("h_separation", 16)
 		g2.add_theme_constant_override("v_separation", 6)
 		for g in GESTURES:
-			g2.add_child(_key_row(g[0], g[1], 70, true))
-		col.add_child(g2)
+			g2.add_child(_key_row(g[0], g[1], 80, true))
+		kv.add_child(g2)
 
-	# 노란 메모지: 시작
-	start_note = _paper(NOTE_YELLOW, 5, false)
-	start_note.anchor_left = 1.0
-	start_note.anchor_right = 1.0
-	start_note.anchor_top = 1.0
-	start_note.anchor_bottom = 1.0
-	start_note.offset_left = -330
-	start_note.offset_right = -70
-	start_note.offset_top = -104
-	start_note.offset_bottom = -26
-	start_note.pivot_offset = Vector2(130, 39)
-	start_note.rotation = deg_to_rad(-3.0)
-	title_panel.add_child(start_note)
-	start_label = _ink("클릭해서 시작", 56, INK, Game.font_hand)
-	start_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	start_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	start_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	start_note.add_child(start_label)
+	# 아래: 시작 (깜빡임)
+	start_label = _centered(_text("▶ 클릭해서 시작", 36, ACCENT, Game.font_bold, 3))
+	start_label.anchor_left = 0.0
+	start_label.anchor_right = 1.0
+	start_label.anchor_top = 1.0
+	start_label.anchor_bottom = 1.0
+	start_label.offset_top = -66
+	start_label.offset_bottom = -20
+	title_panel.add_child(start_label)
 
 
 func _build_pause() -> void:
 	pause_panel = _full_overlay(0.6)
-	var col := _centered_column(pause_panel)
-	col.add_child(_centered(_label("잠깐 멈춤", 96, CREAM, Game.font_hand)))
-	pause_label = _centered(_label("클릭하면 계속 (Esc나 P도 됨)", 26, Color(1, 1, 0.7)))
+	var win := _window(_center(pause_panel), _frame(LINE, 4, 6, BG, 28))
+	var col := _vbox(win, 14)
+	col.add_child(_centered(_text("일시정지", 48, TEXT, Game.font_bold)))
+	pause_stats = _centered(_text("", 20, DIM, Game.font_small))
+	col.add_child(pause_stats)
+	pause_label = _centered(_text("클릭하면 계속 (Esc나 P도 됨)", 24, ACCENT))
 	col.add_child(pause_label)
 
 
 func _build_upgrade() -> void:
-	upgrade_panel = _full_overlay(0.8)
-	card_style = _paper_box(PAPER, Color(0, 0, 0, 0), 0)
-	card_hi_style = _paper_box(CARD_PAPER, RED, 4)
-	var col := _centered_column(upgrade_panel)
-	col.add_theme_constant_override("separation", 12)
-	upgrade_title = _centered(_label("", 84, CREAM, Game.font_hand))
+	upgrade_panel = _full_overlay(0.75)
+	card_style = _frame(LINE, 4, 6, BG, 18)
+	card_hi_style = _frame(ACCENT, 4, 6, Color(0.13, 0.1, 0.18, 0.98), 18)
+	var col := _vbox(_center(upgrade_panel), 12)
+	upgrade_title = _centered(_text("프롬프트 카드", 48, ACCENT, Game.font_bold, 4))
 	col.add_child(upgrade_title)
-	upgrade_sub = _centered(_label("", 24, Color(0.92, 0.9, 1.0)))
+	upgrade_sub = _centered(_text("", 24, TEXT, Game.font, 2))
 	col.add_child(upgrade_sub)
-	col.add_child(_label(" ", 8))
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 18)
+	col.add_child(gap)
 	card_row = HBoxContainer.new()
 	card_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	card_row.add_theme_constant_override("separation", 30)
+	card_row.add_theme_constant_override("separation", 28)
 	card_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(card_row)
-	col.add_child(_label(" ", 8))
-	upgrade_footer = _centered(_label("", 22, Color(1, 1, 0.7)))
+	var gap2 := Control.new()
+	gap2.custom_minimum_size = Vector2(0, 14)
+	col.add_child(gap2)
+	upgrade_footer = _centered(_text("", 24, ACCENT, Game.font, 2))
 	col.add_child(upgrade_footer)
 
 
-## 카드 한 장. 컨테이너는 자식의 회전을 풀어 버려서, 빈 Control(받침)에 올려 살짝 기울인다.
+## 카드 한 장. 컨테이너는 자식 위치를 덮어써서, 빈 Control(받침)에 올려 고른 카드만 살짝 들어 올린다.
 func _make_card(i: int, u: Dictionary) -> PanelContainer:
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(CARD_SIZE)
 	card.size = Vector2(CARD_SIZE)
-	card.pivot_offset = Vector2(CARD_SIZE) * 0.5
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.add_theme_stylebox_override("panel", card_style)
-	card.rotation = deg_to_rad([-2.0, 1.2, 2.4][i % 3])
-	var v := VBoxContainer.new()
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_theme_constant_override("separation", 8)
-	card.add_child(v)
-	v.add_child(_ink(str(i + 1), 46, RED, Game.font_hand))
-	var prompt := _ink(Game.keep_words("\"%s\"" % u["prompt"]), 27, INK)
-	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	prompt.custom_minimum_size = Vector2(276, 0)
-	v.add_child(prompt)
+	var v := _vbox(card, 10)
+	v.add_child(_text("[%d]" % (i + 1), 36, ACCENT, Game.font_bold))
+	v.add_child(_wrap("\"%s\"" % u["prompt"], 24, 276, TEXT))
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(spacer)
-	var effect := _ink(Game.keep_words(str(u["effect"])), 21, GREEN_INK)
-	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	effect.custom_minimum_size = Vector2(276, 0)
-	v.add_child(effect)
+	v.add_child(_wrap(str(u["effect"]), 20, 276, GREEN, Game.font_small))
 	var have := Game.up(u["id"])
-	v.add_child(_ink("지금 %d / 최대 %d" % [have, int(u["max"])], 16, INK_SOFT))
+	v.add_child(_text("지금 %d / 최대 %d" % [have, int(u["max"])], 20, DIM, Game.font_small))
 	card.gui_input.connect(_on_card_input.bind(i))
 	card.mouse_entered.connect(func(): card_hover = i)
 	card.mouse_exited.connect(func():
@@ -714,32 +657,29 @@ func _make_card(i: int, u: Dictionary) -> PanelContainer:
 
 func _build_result() -> void:
 	result_panel = _full_overlay(0.7)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	result_panel.add_child(center)
-	var card := PanelContainer.new()
-	var sb := _paper_box(PAPER, Color(0, 0, 0, 0), 0)
+	var sb := _frame(LINE, 4, 6, BG, 0)
 	sb.content_margin_left = 44
 	sb.content_margin_right = 44
-	sb.content_margin_top = 22
+	sb.content_margin_top = 26
 	sb.content_margin_bottom = 30
-	card.add_theme_stylebox_override("panel", sb)
-	card.rotation = deg_to_rad(-0.8)
-	center.add_child(card)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 14)
-	card.add_child(col)
-	result_title = _centered(_ink("", 84, RED, Game.font_hand))
+	var win := _window(_center(result_panel), sb)
+	win.mouse_filter = Control.MOUSE_FILTER_PASS
+	var col := _vbox(win, 12)
+	result_title = _centered(_text("파묻혔다", 72, RED, Game.font_bold, 6))
 	col.add_child(result_title)
+	result_record = _centered(_text("", 24, ACCENT, Game.font_bold))
+	col.add_child(result_record)
 	result_grid = GridContainer.new()
 	result_grid.columns = 2
-	result_grid.add_theme_constant_override("h_separation", 40)
+	result_grid.add_theme_constant_override("h_separation", 48)
 	result_grid.add_theme_constant_override("v_separation", 4)
 	col.add_child(result_grid)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 6)
+	col.add_child(gap)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 16)
+	buttons.add_theme_constant_override("separation", 20)
 	col.add_child(buttons)
 	copy_button = _button("결과 복사")
 	copy_button.pressed.connect(_on_copy_pressed)
@@ -747,29 +687,8 @@ func _build_result() -> void:
 	var retry := _button("다시 하기")
 	retry.pressed.connect(_on_retry_pressed)
 	buttons.add_child(retry)
-	result_hint = _centered(_ink("", 19, INK_SOFT))
+	result_hint = _centered(_text("", 20, DIM, Game.font_small))
 	col.add_child(result_hint)
-
-
-## 종이 위 까만 버튼 (마우스를 올리면 빨강)
-func _button(text: String) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(190, 56)
-	b.add_theme_font_override("font", Game.font)
-	b.add_theme_font_size_override("font_size", 26)
-	for st in ["normal", "hover", "pressed", "focus"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = RED if st == "hover" or st == "pressed" else INK
-		sb.set_corner_radius_all(6)
-		if st == "focus":
-			sb.bg_color = Color(0, 0, 0, 0)
-			sb.border_color = RED
-			sb.set_border_width_all(3)
-		b.add_theme_stylebox_override(st, sb)
-	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(c, CARD_PAPER)
-	return b
 
 
 # --- 매 프레임 ---
@@ -779,28 +698,35 @@ func _process(delta: float) -> void:
 	var hand_on: bool = Hand.online()
 	var hand_active: bool = Hand.is_active()
 
-	var boss = Game.boss
-	if boss != null and is_instance_valid(boss):
-		boss_bar.max_value = boss.max_hp
-		boss_bar.value = boss.hp
-		boss_name.text = "%s   %d / %d" % [Game.version_name(), ceili(boss.hp), int(boss.max_hp)]
 	_update_level(delta)
-	mana_bar.value = Game.mana
-	gauge_bar.value = Game.gauge
+	mana_bar.value = Game.mana / Game.MAX_MANA
+	mana_bar.queue_redraw()
+	gauge_bar.value = Game.gauge / Game.GAUGE_MAX
+	gauge_bar.queue_redraw()
 	var regen_key := "엄지 아래" if hand_on else "R"
 	if Game.gauge >= Game.GAUGE_MAX:
-		gauge_label.text = "Regenerate 준비 완료! (%s)" % regen_key
-		gauge_label.modulate.a = 0.6 + 0.4 * sin(t * 8.0)
+		gauge_label.text = "Regenerate 준비 완료 (%s)" % regen_key
+		gauge_label.visible = fmod(t, 0.5) < 0.32
 	else:
 		gauge_label.text = "Regenerate (%s)" % regen_key
-		gauge_label.modulate.a = 1.0
+		gauge_label.visible = true
+
 	score_label.text = "%d점" % Game.score
-	stat_label.text = "박살 %d장     구한 작품 %d점" % [Game.slop_destroyed, Game.rescued]
+	stat_label.text = "박살 %d   구출 %d" % [Game.slop_destroyed, Game.rescued]
+	var left := Game.next_card_at - Game.slop_destroyed
+	card_label.text = "다음 카드까지 %d장" % left if left > 0 and left < 100000 else ""
+	card_label.visible = card_label.text != ""
+	var sec := int(Game.play_time)
+	time_label.text = "%d:%02d" % [sec / 60, sec % 60]
+	stage_label.text = "쏟는 양 %d단계" % Game.stage
+	stage_bar.value = minf(1.0, float(Game.stage) / float(Game.STAGE_BAR))
+	stage_bar.queue_redraw()
+
 	combo_pop = maxf(0.0, combo_pop - delta * 5.0)
-	combo_label.scale = Vector2.ONE * (1.0 + 0.35 * combo_pop)
-	combo_label.pivot_offset = combo_label.size * Vector2(1.0, 0.5)
+	combo_box.pivot_offset = combo_box.size * Vector2(1.0, 0.5)
+	combo_box.scale = Vector2.ONE * (1.0 + 0.3 * combo_pop)
 	if Game.combo < 3:
-		combo_label.modulate.a = maxf(0.0, combo_label.modulate.a - delta * 3.0)
+		combo_box.modulate.a = maxf(0.0, combo_box.modulate.a - delta * 3.0)
 
 	_update_cursor(hand_active)
 	_update_hand_status(hand_on, hand_active)
@@ -810,13 +736,14 @@ func _process(delta: float) -> void:
 	popup_time = maxf(0.0, popup_time - delta)
 	popup_label.modulate.a = clampf(popup_time, 0.0, 1.0)
 	subtitle_time = maxf(0.0, subtitle_time - delta)
-	subtitle.modulate.a = clampf(subtitle_time, 0.0, 1.0)
+	subtitle_box.modulate.a = clampf(subtitle_time, 0.0, 1.0)
 	hurt = maxf(0.0, hurt - delta * 2.5)
 	hurt_rect.color = Color(1, 0, 0, hurt * 0.35)
-	start_note.scale = Vector2.ONE * (1.0 + 0.035 * sin(t * 4.0))
-	upgrade_footer.modulate.a = 0.7 + 0.3 * sin(t * 4.0)
-	start_label.text = "클릭이나 엄지 위로 시작" if hand_on else "클릭해서 시작"
-	start_label.add_theme_font_size_override("font_size", 40 if hand_on else 56)
+	# 깜빡임 (옛날 게임처럼 켰다 껐다)
+	var blink_on := fmod(t, 1.0) < 0.62
+	start_label.visible = blink_on
+	upgrade_footer.visible = blink_on or Game.state_time < 1.0
+	start_label.text = "▶ 클릭이나 엄지 위로 시작" if hand_on else "▶ 클릭해서 시작"
 	pause_label.text = "클릭하거나 엄지 위로 계속 (Esc나 P도 됨)" if hand_on else "클릭하면 계속 (Esc나 P도 됨)"
 
 
@@ -848,6 +775,7 @@ func _update_cursor(hand_active: bool) -> void:
 	cursor.grab_ready = can_grab
 	charge_bar.visible = charge > 0.0
 	charge_bar.value = charge
+	charge_bar.queue_redraw()
 
 	var text := ""
 	var by_hand: bool = hand_active and holding and caster.hold_by_hand
@@ -871,18 +799,19 @@ func _update_level(delta: float) -> void:
 	var lv := Game.level()
 	shown_level = lerpf(shown_level, lv, minf(1.0, delta * 6.0))
 	level_bar.value = minf(1.0, shown_level)
-	var col := Color(0.55, 0.85, 0.6).lerp(Color(1.0, 0.75, 0.3), clampf(lv / 0.6, 0.0, 1.0))
+	var col := GREEN.lerp(ACCENT, clampf(lv / 0.6, 0.0, 1.0))
 	if lv > 0.6:
-		col = Color(1.0, 0.75, 0.3).lerp(Color(1.0, 0.2, 0.2), clampf((lv - 0.6) / 0.4, 0.0, 1.0))
-	if lv >= 1.0:
-		col = col.lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 18.0))
-	level_fill.bg_color = col
+		col = ACCENT.lerp(RED, clampf((lv - 0.6) / 0.4, 0.0, 1.0))
+	if lv >= 1.0 and fmod(t, 0.25) < 0.12:
+		col = Color(1, 1, 1)
+	level_bar.fill = col
+	level_bar.queue_redraw()
 	if Game.bury_time > 0.0 and lv >= 1.0:
-		level_label.text = "파묻히는 중!  %.1f초" % maxf(0.0, Game.BURY_TIME - Game.bury_time)
-		level_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+		level_label.text = "파묻히는 중! %.1f초" % maxf(0.0, Game.BURY_TIME - Game.bury_time)
+		level_label.add_theme_color_override("font_color", RED)
 	else:
 		level_label.text = "슬롭 수위 %d%%" % roundi(lv * 100.0)
-		level_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.9) if lv < 0.85 else Color(1.0, 0.45, 0.4))
+		level_label.add_theme_color_override("font_color", TEXT if lv < 0.85 else RED)
 	var murk := clampf((lv - 0.7) / 0.3, 0.0, 1.0) * 0.28
 	if Game.bury_time > 0.0:
 		murk += Game.bury_time / Game.BURY_TIME * 0.35
@@ -891,8 +820,9 @@ func _update_level(delta: float) -> void:
 
 func _on_combo_changed(combo: int) -> void:
 	if combo >= 3:
-		combo_label.text = "%d 연쇄\nx%.1f" % [combo, Game.combo_mult()]
-		combo_label.modulate.a = 1.0
+		combo_label.text = "%d 연쇄" % combo
+		combo_mult_label.text = "x%.1f" % Game.combo_mult()
+		combo_box.modulate.a = 1.0
 		combo_pop = 1.0
 
 
@@ -902,7 +832,7 @@ func _update_hand_status(hand_on: bool, hand_active: bool) -> void:
 	hand_status.visible = Game.state != Game.State.TITLE
 	if title_hand_note != null:
 		if not Hand.listening:
-			title_hand_note.text = "포트 %d이 사용 중이라 손 인식을 못 켬" % Hand.PORT
+			title_hand_note.text = "포트 %d가 사용 중이라 손 인식을 못 켬" % Hand.PORT
 		elif not hand_on:
 			title_hand_note.text = "H를 누르면 웹캠이 켜진다"
 		elif not hand_active:
@@ -934,9 +864,7 @@ func _update_cards(hand_active: bool) -> void:
 	for i in cards.size():
 		var hi := i == pick
 		cards[i].add_theme_stylebox_override("panel", card_hi_style if hi else card_style)
-		cards[i].scale = Vector2.ONE * (1.06 if hi else 1.0)
-		cards[i].pivot_offset = cards[i].size * 0.5
-		cards[i].z_index = 1 if hi else 0
+		cards[i].position = Vector2(0, -10 if hi else 0)
 
 
 func _refresh_upgrade_list() -> void:
@@ -966,8 +894,6 @@ func _on_player_hurt() -> void:
 
 
 func _on_upgrade_offered(choices: Array) -> void:
-	for c in cards:
-		c.queue_free()
 	cards.clear()
 	card_hover = -1
 	for c in card_row.get_children():
@@ -980,15 +906,16 @@ func _on_upgrade_offered(choices: Array) -> void:
 		var card := _make_card(i, choices[i])
 		holder.add_child(card)
 		cards.append(card)
-	upgrade_title.text = "%s 격파!" % Game.version_name()
-	upgrade_sub.text = "%s(으)로 업데이트되기 전에, 마법에 넣을 프롬프트를 한 장 고르자" % Game.version_name(Game.version + 1)
+	upgrade_sub.text = "슬롭 %d장 박살. 마법에 넣을 프롬프트를 한 장 고르자" % Game.slop_destroyed
 
 
 func _on_card_input(event: InputEvent, i: int) -> void:
 	var mb := event as InputEventMouseButton
 	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-		Game.choose_upgrade(i)
 		get_viewport().set_input_as_handled()
+		# 번개를 연타하던 손이 카드를 잘못 고르지 않게 잠깐 막는다
+		if Game.state_time >= Game.CARD_LOCK:
+			Game.choose_upgrade(i)
 
 
 func _on_state_changed(state: int) -> void:
@@ -998,30 +925,39 @@ func _on_state_changed(state: int) -> void:
 	result_panel.visible = state == Game.State.RESULT
 	hud_group.visible = state == Game.State.PLAYING or state == Game.State.PAUSED
 	_refresh_upgrade_list()
+	if state == Game.State.TITLE:
+		if Game.best_score > 0:
+			best_label.text = "최고 점수 %d점, 가장 오래 %s 버팀" % [Game.best_score, Game.time_text(Game.best_time)]
+		else:
+			best_label.text = ""
+	if state == Game.State.PAUSED:
+		pause_stats.text = "%s 버팀, %d점" % [Game.play_time_text(), Game.score]
 	if state == Game.State.RESULT:
 		_fill_result()
 
 
 func _result_row(name: String, value: String, warn := false) -> void:
-	result_grid.add_child(_ink(name, 24, INK_SOFT))
-	var v := _ink(value, 26, RED if warn else INK)
+	result_grid.add_child(_text(name, 24, DIM))
+	var v := _text(value, 24, RED if warn else TEXT)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	result_grid.add_child(v)
 
 
 func _fill_result() -> void:
-	result_title.text = "찻지피티 전 버전 격파!" if Game.victory else "슬롭에 파묻혔다"
 	for c in result_grid.get_children():
 		c.queue_free()
-	var reached := Game.version_name(Game.LAST_VERSION) if Game.victory else Game.version_name()
+	if Game.new_record:
+		result_record.text = "새 최고 점수!"
+	else:
+		result_record.text = "최고 점수 %d점" % Game.best_score
 	_result_row("점수", "%d점" % Game.score)
-	_result_row("어디까지", "%s, %s" % [reached, Game.play_time_text()])
+	_result_row("버틴 시간", "%s (%d단계)" % [Game.play_time_text(), Game.stage])
 	_result_row("박살 낸 슬롭", "%d장" % Game.slop_destroyed)
 	_result_row("구한 사람 작품", "%d점" % Game.rescued)
 	_result_row("들킨 가짜 사진", "%d장" % Game.disguised_caught)
 	_result_row("한 방에 최대", "%d장" % Game.biggest_blast)
 	_result_row("최대 연쇄", "%d" % Game.best_combo)
-	_result_row("반사 / 장외", "%d회 / %d장" % [Game.reflects, Game.ring_outs])
+	_result_row("장외 / 돌려주기", "%d장 / %d장" % [Game.ring_outs, Game.returned])
 	if Game.human_destroyed > 0 or Game.fakes_archived > 0:
 		_result_row("실수", "진짜 부숨 %d, 가짜 보관 %d" % [Game.human_destroyed, Game.fakes_archived], true)
 	copy_button.text = "결과 복사"

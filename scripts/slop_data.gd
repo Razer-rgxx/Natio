@@ -29,11 +29,6 @@ const PHOTO_W := 1.3
 const PHOTO_HP := 2.0
 const FAKE_WEIGHT := 1.5
 
-const BULLET_TEXTS := [
-	"Certainly!", "물론이죠!", "좋은 질문!", "Delve", "결론적으로", "다양한 측면",
-	"여정", "혁신적인", "핵심은", "As an AI", "도움이 되었나요?",
-]
-
 ## 덧칠 색 (잡힘 / 판별: 가짜 / 판별: 진짜)
 const TINTS := {
 	"held": Color(0.75, 0.55, 1.0, 0.45),
@@ -176,14 +171,14 @@ static func build(s) -> void:
 	s.main_color = Color(0.96, 0.95, 0.92)
 	var id: String = s.kind if PHOTOS.has(s.kind) else "dog"
 	var h: float = s.size.y
-	var l := Fx.label(s.visual, PHOTOS[id], 30, Color(0.17, 0.13, 0.12), Vector3(0, -h * 0.333, 0.01), false, 300.0)
+	var l := Fx.label(s.visual, PHOTOS[id], 36, Color(0.17, 0.13, 0.12), Vector3(0, -h * 0.333, 0.01), false, 300.0)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s.caption = l
 	# AI 판별로 드러나는 도장. 평소엔 숨겨 둔다.
 	var is_fake: bool = s.category == Game.Cat.DISGUISED
 	# 사진이 더미에 누워 있어도 읽히게 화면을 바라보는 도장
-	var stamp := Fx.label(s.visual, "AI 생성" if is_fake else "사람이 만듦", 124 if is_fake else 100,
-		Color(1.0, 0.15, 0.15) if is_fake else Color(0.15, 0.7, 0.3), Vector3(0, 0, 0.05), true, 0.0, Game.font_hand)
+	var stamp := Fx.label(s.visual, "AI 생성" if is_fake else "사람이 만듦", 108 if is_fake else 84,
+		Color(1.0, 0.15, 0.15) if is_fake else Color(0.15, 0.7, 0.3), Vector3(0, 0, 0.05), true, 0.0, Game.font_bold)
 	stamp.outline_size = 20
 	stamp.outline_modulate = Color(1, 1, 1, 1)
 	stamp.no_depth_test = true
@@ -191,7 +186,7 @@ static func build(s) -> void:
 	s.tag_label = stamp
 
 
-## 예전처럼 화면을 바라보는 그림 (말풍선 탄 등)
+## 화면을 바라보는 그림
 static func sprite(parent: Node3D, tex_name: String, width: float, billboard := false) -> Sprite3D:
 	var tex := texture(tex_name)
 	var sp := Sprite3D.new()

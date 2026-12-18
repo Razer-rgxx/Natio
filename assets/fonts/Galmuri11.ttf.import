@@ -2,28 +2,28 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://bc7t6mjp7tu50"
-path="res://.godot/imported/EastSeaDokdo-Regular.ttf-447a156ac9df91f33bc94f209bac0fdb.fontdata"
+uid="uid://bya68vfubagfx"
+path="res://.godot/imported/Galmuri11.ttf-dc494bdf43221ea4068442166ca7b6a4.fontdata"
 
 [deps]
 
-source_file="res://assets/fonts/EastSeaDokdo-Regular.ttf"
-dest_files=["res://.godot/imported/EastSeaDokdo-Regular.ttf-447a156ac9df91f33bc94f209bac0fdb.fontdata"]
+source_file="res://assets/fonts/Galmuri11.ttf"
+dest_files=["res://.godot/imported/Galmuri11.ttf-dc494bdf43221ea4068442166ca7b6a4.fontdata"]
 
 [params]
 
 Rendering=null
-antialiasing=1
+antialiasing=0
 generate_mipmaps=false
 disable_embedded_bitmaps=true
 multichannel_signed_distance_field=false
 msdf_pixel_range=8
 msdf_size=48
-allow_system_fallback=true
+allow_system_fallback=false
 force_autohinter=false
 modulate_color_glyphs=false
-hinting=1
-subpixel_positioning=4
+hinting=0
+subpixel_positioning=0
 keep_rounding_remainders=true
 oversampling=0.0
 Fallbacks=null

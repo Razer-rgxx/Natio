@@ -76,6 +76,6 @@ func play(name: String, volume_db := 0.0, pitch := 1.0, pos = null) -> void:
 	p.play()
 
 
-## 슬롭이 쏟아지는 소리 (보스가 붓는 동안 켠다)
+## 슬롭이 쏟아지는 소리 (찻지피티가 붓는 동안 켠다)
 func set_pour(on: bool) -> void:
 	pour_target = -14.0 if on else -60.0

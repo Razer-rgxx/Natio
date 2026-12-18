@@ -80,5 +80,5 @@ func _explode(pos: Vector3) -> void:
 	Sfx.play("boom", lerpf(-6.0, 0.0, charge), lerpf(1.15, 0.85, charge))
 	Game.blast(pos, radius, lerpf(2.0, 4.0, charge), lerpf(9.0, 16.0, charge), "fire")
 	if Game.boss != null and Game.boss.is_point_near(pos, radius):
-		Game.boss.take_damage(lerpf(3.0, 10.0, charge), "fire")
+		Game.boss.poke(charge)  # 체력은 없다. 움찔할 뿐
 	queue_free()

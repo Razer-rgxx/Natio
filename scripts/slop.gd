@@ -1,12 +1,11 @@
 extends RigidBody3D
 ## 슬롭 한 장 (물리 물체). 찻지피티가 쏟아붓는 밈 슬롭, AI 사진(가짜), 사람 사진(진짜)을 모두 이걸로 만든다.
-## 말풍선 탄막은 bullet.gd.
 ##
 ## 상태:
 ##   FALL     쏟아지는 중. 바닥이나 더미에 닿으면 FREE (떨어지는 충격으로는 안 부서진다)
 ##   FREE     그냥 물리 물체. 경기장에 쌓여서 더미가 된다
 ##   HELD     염력으로 붙잡힘
-##   THROWN   던져짐. 세게 부딪히면 부서지고, 보스에 맞으면 피해
+##   THROWN   던져짐. 세게 부딪히면 부서지고, 찻지피티 창에 맞으면 입으로 도로 들어간다(돌려주기)
 ##   ARCHIVE  진짜라고 보관함(갤러리 벽)으로 날아가는 중
 ##
 ## 세게 부딪히면(속도가 확 바뀌면) 피해를 입는다. 그래서 던진 슬롭과 날아간 슬롭이 더미를 연쇄로 부순다.
@@ -21,7 +20,6 @@ const IMPACT_MIN := 8.0         # 이보다 큰 속도 변화(m/s)부터 피해
 const IMPACT_SCALE := 0.3
 const LAND_DV := 2.5            # 쏟아지던 슬롭이 이만큼 속도가 바뀌면 착지한 것
 const RING_OUT_Y := -6.0
-const BOSS_DAMAGE := 2.0        # 던진 슬롭 한 장이 보스에 주는 피해 (x 던지기 위력)
 const THICK := 0.16
 
 var category: int = Game.Cat.OBVIOUS
@@ -36,8 +34,7 @@ var dead := false
 var age := 0.0
 var reveal_time := 0.0
 var main_color := Color(1, 1, 1)
-var warn := false               # 떨어질 곳에 빨간 원 표시 (토큰 폭주)
-var hurts := false              # 떨어지다 플레이어에 닿으면 수위가 오른다 (덤프/토큰 폭주)
+var warn := false               # 떨어질 곳에 빨간 고리 표시 (토큰 폭주)
 var hot := 0.0                  # 마법에 날아간 뒤 이 시간 동안만 세게 부딪히면 부서진다
 
 var start_pos := Vector3.ZERO
@@ -46,7 +43,6 @@ var hold_point := Vector3.ZERO
 var hold_offset := Vector3.ZERO
 var desired_vel := Vector3.ZERO
 var thrown_time := 0.0
-var throw_power := 1.0
 var kick_cd := 0.0
 var archive_to := Transform3D.IDENTITY
 
@@ -66,7 +62,7 @@ var _counted := false
 
 # --- 생성 (add_child 전에 하나를 호출) ---
 
-## 보스 입에서 쏟아짐 (vel로 날아가서 떨어진다)
+## 찻지피티 입에서 쏟아짐 (vel로 날아가서 떨어진다)
 func setup_pour(cat: int, k: String, from: Vector3, vel: Vector3) -> void:
 	category = cat
 	kind = k
@@ -75,8 +71,8 @@ func setup_pour(cat: int, k: String, from: Vector3, vel: Vector3) -> void:
 	mode = Mode.FALL
 
 
-## 하늘에서 떨어짐 (덤프, 토큰 폭주). show_warning이면 떨어질 곳에 빨간 원을 그리고, 깔리면 수위가 오른다
-## (덤프는 보스가 큰 빨간 원 하나로 판정한다)
+## 하늘에서 떨어짐 (덤프, 토큰 폭주). show_warning이면 떨어질 곳에 빨간 고리를 그린다
+## (덤프는 찻지피티가 큰 빨간 원 하나로 보여 준다)
 func setup_drop(cat: int, k: String, pos: Vector3, show_warning := true) -> void:
 	category = cat
 	kind = k
@@ -84,7 +80,6 @@ func setup_drop(cat: int, k: String, pos: Vector3, show_warning := true) -> void
 	start_vel = Vector3(randf_range(-0.5, 0.5), -4.0, randf_range(-0.5, 0.5))
 	mode = Mode.FALL
 	warn = show_warning
-	hurts = show_warning
 
 
 ## 이미 바닥 가까이 놓인 슬롭 (시작할 때 깔아 두는 것)
@@ -237,11 +232,6 @@ func _physics_process(delta: float) -> void:
 
 
 func _tick_fall() -> void:
-	var player = Game.player
-	if hurts and player != null and Game.is_playing() and linear_velocity.y < -1.0:
-		if global_position.distance_to(player.chest_position()) < radius * 0.6 + 0.7:
-			player.take_hit("슬롭에 깔렸다!", Game.SPAM_FALL)
-			_landed = true
 	if _landed or (age > 0.4 and linear_velocity.length() < 0.5):
 		_landed = false
 		_clear_marker()
@@ -255,21 +245,21 @@ func _tick_thrown(delta: float) -> void:
 	if thrown_time > 0.2 and collision_mask & Game.LAYER_SLOP == 0:
 		collision_mask |= Game.LAYER_SLOP
 	var boss = Game.boss
-	if boss != null and not boss.dead and boss.is_point_near(global_position, radius * 0.5):
+	if boss != null and boss.is_point_near(global_position, radius * 0.5):
 		_hit_boss(boss)
 		return
 	if thrown_time > 3.0 or (thrown_time > 0.25 and linear_velocity.length() < 3.0):
 		_set_mode(Mode.FREE)
 
 
+## 찻지피티 창에 맞으면 입으로 도로 들어간다 (돌려주기). 사람 작품이면 학습 데이터로 먹힌다
 func _hit_boss(boss) -> void:
+	if Game.shreds != null:
+		Game.shreds.burst(tex, visual.global_transform, size, Vector3(0, 2, 4))
 	if category == Game.Cat.HUMAN:
-		# 사람 작품을 찻지피티에게 던지면 학습 데이터로 먹힌다
 		boss.eat_human()
-		_remove("boss")
-		return
-	boss.take_damage(BOSS_DAMAGE * throw_power, "throw")
-	Game.on_throw_hit()
+	else:
+		Game.on_throw_hit()
 	_remove("boss")
 
 
@@ -292,7 +282,7 @@ func take_damage(amount: float, source: String) -> void:
 		_break(source)
 
 
-## 폭발/번개/발에 밀려 날아간다
+## 폭발/번개/돌풍/발에 밀려 날아간다
 func push(impulse: Vector3) -> void:
 	if dead or mode == Mode.HELD or mode == Mode.ARCHIVE:
 		return
@@ -329,13 +319,12 @@ func grab() -> bool:
 	return true
 
 
-## 던지기. power = 보스 피해 배율
-func throw(dir: Vector3, speed: float, power := 1.0) -> void:
+## 던지기
+func throw(dir: Vector3, speed: float) -> void:
 	if dead:
 		return
 	_set_mode(Mode.THROWN)
 	thrown_time = 0.0
-	throw_power = power
 	hot = 3.5
 	linear_velocity = dir * speed
 	angular_velocity = Vector3(randf_range(-8, 8), randf_range(-8, 8), randf_range(-8, 8))
@@ -381,7 +370,7 @@ func vanish() -> void:
 	queue_free()
 
 
-## 대청소(Regenerate, 버전 격파)로 찢겨 나간다
+## 대청소(Regenerate, 사람 작품 구출)로 찢겨 나간다
 func purge() -> void:
 	if dead or mode == Mode.ARCHIVE or category == Game.Cat.HUMAN:
 		return

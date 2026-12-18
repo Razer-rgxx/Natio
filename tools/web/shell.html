@@ -4,29 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
 <title>찻지피티 슬롭 파괴</title>
-<meta name="claude:search" content="거대 챗봇 찻지피티가 쏟아붓는 AI 슬롭을 1인칭 마법으로 박살내는 3D 브라우저 게임. 불덩이로 쌓인 밈 더미를 터뜨리고, 염력으로 한 무더기 집어 던지고, 더미 속 진짜 사람 작품을 골라 보관함에 구출한다. Godot로 만든 물리 난장판 액션, 손으로 쓴 전단지 같은 시작 화면, 마우스와 키보드로 플레이.">
+<meta name="claude:search" content="거대 챗봇 찻지피티가 쉬지 않고 쏟아붓는 AI 슬롭을 1인칭 마법으로 박살내며 버티는 3D 브라우저 게임. 불덩이와 돌풍으로 쌓인 밈 더미를 터뜨리고, 염력으로 한 무더기 집어 찻지피티 입에 도로 던지고, 더미 속 진짜 사람 작품을 골라 보관함에 구출한다. 시간이 갈수록 더 많이 쏟아진다. Godot로 만든 물리 난장판 액션, 갈무리 픽셀 글꼴, 마우스와 키보드로 플레이.">
 <link rel="icon" type="image/png" href="index.icon.png">
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png">
 <style>
-@font-face{font-family:DoHyeon;src:url(DoHyeon-Regular.ttf) format("truetype");font-display:swap}
+/* 갈무리11 (SIL OFL, quiple). 이 페이지에 쓰는 글자만 남긴 작은 파일 (만드는 법: tools/web/build_web.sh) */
+@font-face{font-family:Galmuri11;src:url(galmuri11-load.woff2) format("woff2");font-display:swap}
 html,body,#canvas{margin:0;padding:0;border:0}
-body{background:#1b1126;color:#1c1714;overflow:hidden;touch-action:none;font:17px/1.5 DoHyeon,"Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+body{background:#100c1a;color:#f0e8d8;overflow:hidden;touch-action:none;font:20px/1.5 Galmuri11,"Malgun Gothic","Apple SD Gothic Neo",monospace;-webkit-font-smoothing:none;font-smooth:never}
 #canvas{display:block}
 #canvas:focus{outline:none}
-#load{position:fixed;inset:0;display:grid;place-items:end center;background:#1b1126 url(splash.jpg) center/cover no-repeat}
-#load::before{content:"";position:absolute;inset:0;background:rgba(20,10,30,.35)}
-#slip{position:relative;width:min(520px,88vw);margin-bottom:7vh;padding:16px 22px 14px;background:#f2ebd9;transform:rotate(-1.2deg);box-shadow:8px 11px 0 rgba(0,0,0,.45)}
-#msg{margin:0 0 10px;font-size:24px}
-#bar{height:12px;background:#d9cfb8}
-#fill{height:100%;width:0;background:#d1332a;transition:width .2s}
-#tip{margin:10px 0 0;font-size:16px;color:#5e554c}
-#load.err #msg{color:#d1332a}
+#load{position:fixed;inset:0;display:grid;place-items:end center;background:#100c1a url(splash.jpg) center/cover no-repeat;image-rendering:pixelated}
+#load::before{content:"";position:absolute;inset:0;background:rgba(8,5,14,.45)}
+#box{position:relative;width:min(560px,88vw);margin-bottom:7vh;padding:18px 22px 16px;background:#0f0d19;border:4px solid #e6dbc7;box-shadow:6px 6px 0 rgba(0,0,0,.6)}
+#msg{margin:0 0 12px;font-size:24px;color:#ffc23d}
+#bar{height:16px;padding:2px;background:#000}
+#fill{height:100%;width:0;background:repeating-linear-gradient(90deg,#f05545 0 10px,transparent 10px 12px)}
+#tip{margin:12px 0 0;font-size:20px;color:#a39eaa}
+#load.err #msg{color:#f05545}
 </style>
 </head>
 <body>
 <canvas id="canvas">이 브라우저는 canvas를 못 써요.</canvas>
 <div id="load">
-  <div id="slip">
+  <div id="box">
     <p id="msg">게임 불러오는 중 0%</p>
     <div id="bar"><div id="fill"></div></div>
     <p id="tip">PC 크롬이나 엣지에서 마우스와 키보드로 한다. 화면을 클릭하면 마우스가 잠기고, Esc를 누르면 풀린다.</p>

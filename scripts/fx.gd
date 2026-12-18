@@ -79,12 +79,12 @@ static func mesh(parent: Node, m: Mesh, material: Material, pos := Vector3.ZERO)
 	return mi
 
 
-## 3D 글자. Godot 기본 폰트엔 한글이 없어서 항상 글꼴을 넣어 준다.
-## 따로 안 주면 찻지피티 쪽 매끈한 글꼴(Game.font_ai). 사람 쪽 글자는 Game.font / Game.font_hand를 넘긴다.
+## 3D 글자. Godot 기본 폰트엔 한글이 없어서 항상 글꼴을 넣어 준다 (따로 안 주면 갈무리11).
+## 픽셀이 고르게 나오도록 size는 12의 배수로 쓴다.
 static func label(parent: Node, text: String, size: int, color: Color, pos := Vector3.ZERO, billboard := false, width := 0.0, font: Font = null) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
-	l.font = font if font != null else Game.font_ai
+	l.font = font if font != null else Game.font
 	l.font_size = size
 	l.pixel_size = 0.004
 	l.modulate = color
@@ -209,6 +209,35 @@ static func segment(parent: Node3D, a: Vector3, b: Vector3, width: float, materi
 	return mi
 
 
+## 돌풍: 손에서 앞쪽 부채꼴로 바람 조각이 확 퍼진다
+static func gust(world: Node, pos: Vector3, dir: Vector3, color: Color, reach: float) -> void:
+	var root := temp_root(world, pos, 0.9)
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.85
+	p.amount = 56
+	p.lifetime = 0.5
+	p.local_coords = false
+	p.mesh = box(Vector3(0.04, 0.7, 0.04))  # 긴 쪽이 Y: particle_flag_align_y로 날아가는 방향을 따라 눕는다
+	var m := mat(color, 2.5, true, 0.8)
+	p.material_override = m
+	p.particle_flag_align_y = true
+	p.direction = dir
+	p.spread = 30.0
+	p.initial_velocity_min = reach * 2.2
+	p.initial_velocity_max = reach * 3.2
+	p.damping_min = reach * 3.0
+	p.damping_max = reach * 4.0
+	p.gravity = Vector3.ZERO
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.4
+	var ramp := Gradient.new()
+	ramp.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	p.color_ramp = ramp
+	root.add_child(p)
+	p.emitting = true
+
+
 ## 퍼져 나가는 둥근 파동 (AI 판별 마법)
 static func shockwave(world: Node, pos: Vector3, max_radius: float, color: Color) -> void:
 	var root := temp_root(world, pos, 1.0)
@@ -258,10 +287,10 @@ static func portal_flash(world: Node, pos: Vector3, color: Color) -> void:
 	tw.tween_property(m, "albedo_color:a", 0.0, 0.6)
 
 
-## 위로 떠오르며 사라지는 글자 (+100, 반사! 등)
-static func float_text(world: Node, pos: Vector3, text: String, color: Color, size := 64) -> void:
+## 위로 떠오르며 사라지는 글자 (+100 등)
+static func float_text(world: Node, pos: Vector3, text: String, color: Color, size := 72) -> void:
 	var root := temp_root(world, pos, 1.3)
-	var l := label(root, text, size, color, Vector3.ZERO, true)
+	var l := label(root, text, size, color, Vector3.ZERO, true, 0.0, Game.font_bold)
 	l.no_depth_test = true
 	l.outline_size = 14
 	l.outline_modulate = Color(0, 0, 0, 1)

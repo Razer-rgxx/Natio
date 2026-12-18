@@ -1,14 +1,14 @@
 extends Node3D
-## 마법 시전 담당. 카메라 자식으로 붙고, 1인칭 손 모양과 방어막, 염력 줄도 여기서 그린다.
+## 마법 시전 담당. 카메라 자식으로 붙고, 1인칭 손 모양과 염력 줄도 여기서 그린다.
 ##
 ## 입력은 두 가지이고, 둘 다 아래 "시전 함수"를 부른다.
-##   키보드/마우스: 좌클릭 톡 = 번개, 꾹 눌렀다 떼기 = 불덩이 / 우클릭(F) 누르고 있기 = 방어막
+##   키보드/마우스: 좌클릭 톡 = 번개, 꾹 눌렀다 떼기 = 불덩이 / 우클릭(F) = 돌풍 (누르고 있으면 연달아)
 ##                  E 누르고 있기 = 염력으로 한 무더기 잡기, 떼면 던지기
 ##                  사진을 들고 우클릭 = 보관함으로 보내기 / Q = AI 판별 / R = Regenerate
 ##   손동작(웹캠, Hand 오토로드):
 ##                  검지 세우기 = 번개 연사 / 주먹 = 불덩이 모으기, 펴면 발사
 ##                  락앤롤(엄지·검지·새끼) = 염력으로 잡기, 풀면 던지기, 사진을 들고 엄지 위 = 보관함
-##                  손바닥 = 방어막 / 브이 = AI 판별 / 엄지 아래 = Regenerate
+##                  손바닥 = 돌풍 / 브이 = AI 판별 / 엄지 아래 = Regenerate
 ##                  손 위치가 곧 조준점 (player.gd의 aim_forward 참고)
 
 const Fx := preload("res://scripts/fx.gd")
@@ -25,10 +25,12 @@ const CHAIN_RANGE := 4.0
 const AIM_ASSIST := 0.05         # 조준 보정 (거리 1m당 허용 오차 m)
 const FIRE_MIN_COST := 12.0
 const FIRE_MAX_COST := 32.0
-const SHIELD_DRAIN := 24.0
-const SHIELD_MIN_MANA := 6.0
-const SHIELD_RANGE := 2.6
-const PERFECT_WINDOW := 0.22     # 방어막을 막 올린 직후 반사하면 퍼펙트
+const GUST_COST := 12.0
+const GUST_CD := 0.5
+const GUST_RANGE := 9.0          # 돌풍이 닿는 거리 (업그레이드마다 +35%)
+const GUST_COS := 0.5            # 조준선에서 60도 안쪽 부채꼴
+const GUST_PUSH := 15.0
+const GUST_DAMAGE := 1.4         # 가까울수록 세게. 5m 안쪽 밈 슬롭은 바로 찢어진다 (사진은 밀기만)
 const REVEAL_COST := 25.0
 const REVEAL_CD := 5.0
 const REVEAL_DURATION := 7.0
@@ -46,7 +48,7 @@ const PHOTO_DECIDE := 0.4        # 락앤롤을 푼 뒤 이 시간 안에 엄지
 
 const COLOR_LIGHTNING := Color(0.55, 0.85, 1.0)
 const COLOR_FIRE := Color(1.0, 0.45, 0.1)
-const COLOR_SHIELD := Color(0.4, 0.7, 1.0)
+const COLOR_GUST := Color(0.6, 0.9, 1.0)
 const COLOR_REVEAL := Color(1.0, 0.85, 0.2)
 const COLOR_GRAB := Color(0.75, 0.55, 1.0)
 
@@ -58,9 +60,6 @@ var hand_r_base := Vector3(0.27, -0.25, -0.55)
 var hand_l_base := Vector3(-0.27, -0.25, -0.55)
 var orb: MeshInstance3D
 var orb_mat: StandardMaterial3D
-var shield_root: Node3D
-var shield_mat: StandardMaterial3D
-var shield_scale := 0.0
 var tether: MeshInstance3D
 
 var pressing := false
@@ -69,8 +68,8 @@ var charging := false
 var charge := 0.0
 var lightning_cd := 0.0
 var reveal_cd := 0.0
-var shield_on := false
-var shield_time := 0.0
+var gust_cd := 0.0
+var gust_anim := 0.0
 var cast_anim := 0.0
 var fizzle_cd := 0.0
 var auto_reveal_t := 0.0
@@ -81,19 +80,19 @@ var held: Array = []
 var hold_time := 0.0
 var hold_by_hand := false
 var grab_candidate = null
-var shield_blocked := false      # 사진 보관에 우클릭을 쓴 뒤, 버튼을 뗄 때까지 방어막을 안 켠다
+var gust_blocked := false        # 사진 보관에 우클릭을 쓴 뒤, 버튼을 뗄 때까지 돌풍을 안 쏜다
 
 ## 손동작
 var hand_prev := "None"
 var hand_charging := false
 var hand_charge_t := 0.0
-var hand_shield := false
+var hand_gust := false
+var hand_gust_armed := false     # 주먹(불덩이)·락앤롤(던지기)을 풀며 편 손바닥은 돌풍으로 안 친다
 var photo_decide := 0.0
 
 
 func _ready() -> void:
 	_build_hands()
-	_build_shield()
 	tether = MeshInstance3D.new()
 	tether.mesh = Fx.box(Vector3(0.035, 0.035, 1.0))
 	tether.material_override = Fx.mat(COLOR_GRAB, 4.0, true, 0.8)
@@ -121,24 +120,12 @@ func _build_hands() -> void:
 	orb.scale = Vector3.ZERO
 
 
-func _build_shield() -> void:
-	shield_root = Node3D.new()
-	shield_root.position = Vector3(0, -0.1, -1.3)
-	add_child(shield_root)
-	shield_mat = Fx.mat(COLOR_SHIELD, 1.5, true, 0.12)
-	shield_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var disc := Fx.mesh(shield_root, Fx.cylinder(0.75, 0.02), shield_mat)
-	disc.rotation.x = PI * 0.5
-	var rim := Fx.mesh(shield_root, Fx.torus(0.72, 0.78), Fx.mat(COLOR_SHIELD, 3.0, true, 0.7))
-	rim.rotation.x = PI * 0.5
-	shield_root.scale = Vector3.ZERO
-	shield_root.visible = false
-
-
 func _process(delta: float) -> void:
 	t += delta
 	lightning_cd = maxf(0.0, lightning_cd - delta)
 	reveal_cd = maxf(0.0, reveal_cd - delta)
+	gust_cd = maxf(0.0, gust_cd - delta)
+	gust_anim = maxf(0.0, gust_anim - delta * 4.0)
 	fizzle_cd = maxf(0.0, fizzle_cd - delta)
 	cast_anim = maxf(0.0, cast_anim - delta * 6.0)
 	_prune_held()
@@ -147,7 +134,6 @@ func _process(delta: float) -> void:
 	var active := Game.is_playing() and Game.time_in_state() > 0.25
 	if not active:
 		_cancel_charge()
-		set_shield(false)
 		if Game.state == Game.State.RESULT and not held.is_empty():
 			_drop_held()
 		_update_visuals(delta)
@@ -157,18 +143,15 @@ func _process(delta: float) -> void:
 	_mouse_controls(delta)
 	_hand_controls(delta)
 
-	# 방어막: 우클릭(F) 또는 손바닥
-	if not Input.is_action_pressed("shield"):
-		shield_blocked = false
-	var want_shield := (Input.is_action_pressed("shield") and not shield_blocked) or hand_shield
-	if want_shield and (shield_on or Game.mana >= SHIELD_MIN_MANA):
-		set_shield(true)
-		shield_time += delta
-		Game.mana = maxf(0.0, Game.mana - shield_drain() * delta)
-		if Game.mana <= 0.0:
-			set_shield(false)
-	else:
-		set_shield(false)
+	# 돌풍: 우클릭(F) 또는 손바닥. 누르고 있으면 재사용 대기마다 연달아
+	if not Input.is_action_pressed("gust"):
+		gust_blocked = false
+	var want_gust := (Input.is_action_pressed("gust") and not gust_blocked) or hand_gust
+	if want_gust and gust_cd <= 0.0:
+		if Game.mana >= GUST_COST:
+			cast_gust()
+		elif Input.is_action_just_pressed("gust"):
+			_fizzle("마나 부족!")
 
 	if Input.is_action_just_pressed("reveal"):
 		cast_reveal()
@@ -184,8 +167,8 @@ func _process(delta: float) -> void:
 			auto_reveal_t = 0.0
 			_reveal_pulse(false)
 
-	# 마나는 방어막/충전/염력 중이 아닐 때만 찬다
-	if not shield_on and not charging and held.is_empty():
+	# 마나는 충전/염력 중이 아닐 때만 찬다
+	if not charging and held.is_empty():
 		Game.mana = minf(Game.MAX_MANA, Game.mana + Game.mana_regen() * delta)
 
 	_update_visuals(delta)
@@ -218,9 +201,9 @@ func _mouse_controls(delta: float) -> void:
 	if Input.is_action_just_released("grab") and not held.is_empty() and not hold_by_hand:
 		throw_held()
 	# 사진을 들고 우클릭: 보관함으로
-	if Input.is_action_just_pressed("shield") and holding_photo():
+	if Input.is_action_just_pressed("gust") and holding_photo():
 		archive_held()
-		shield_blocked = true
+		gust_blocked = true
 
 
 func _hand_controls(delta: float) -> void:
@@ -238,6 +221,8 @@ func _hand_controls(delta: float) -> void:
 				photo_decide = PHOTO_DECIDE
 			else:
 				throw_held()
+		if g == "Open_Palm":
+			hand_gust_armed = hand_prev != "Closed_Fist" and hand_prev != "ILoveYou"
 		match g:
 			"Closed_Fist":
 				if held.is_empty() and Game.mana >= FIRE_MIN_COST:
@@ -271,7 +256,7 @@ func _hand_controls(delta: float) -> void:
 	if hand_charging:
 		hand_charge_t += delta
 		charge = clampf(hand_charge_t / CHARGE_TIME, 0.0, 1.0)
-	hand_shield = g == "Open_Palm"
+	hand_gust = g == "Open_Palm" and hand_gust_armed and held.is_empty()
 
 
 func _cancel_charge() -> void:
@@ -287,8 +272,8 @@ func lightning_cooldown() -> float:
 	return LIGHTNING_CD * pow(0.7, Game.up("zap_cd"))
 
 
-func shield_drain() -> float:
-	return SHIELD_DRAIN * pow(0.6, Game.up("shield"))
+func gust_power() -> float:
+	return 1.0 + 0.35 * Game.up("gust")
 
 
 func cast_lightning() -> void:
@@ -363,10 +348,37 @@ func release_fireball(c: float) -> void:
 	Sfx.play("whoosh", -6.0, lerpf(1.2, 0.8, c))
 
 
-func set_shield(on: bool) -> void:
-	if on and not shield_on:
-		shield_time = 0.0
-	shield_on = on
+## 돌풍: 앞쪽 부채꼴의 슬롭을 한꺼번에 날려 보낸다. 날아간 슬롭은 부딪히며 연쇄로 부서지고,
+## 경기장 밖으로 떨어지면 장외 점수
+func cast_gust() -> void:
+	if gust_cd > 0.0 or Game.mana < GUST_COST:
+		return
+	Game.mana -= GUST_COST
+	gust_cd = GUST_CD
+	cast_anim = 1.0
+	gust_anim = 1.0
+	var origin: Vector3 = player.aim_origin()
+	var fwd: Vector3 = player.aim_forward()
+	var p := gust_power()
+	var reach := GUST_RANGE * p
+	for s in get_tree().get_nodes_in_group("slop_body"):
+		if not is_instance_valid(s) or not s.is_grabbable():
+			continue
+		var to: Vector3 = s.global_position - origin
+		var d := to.length()
+		if d < 0.01 or d > reach + s.radius:
+			continue
+		var dir := to / d
+		if dir.dot(fwd) < GUST_COS:
+			continue
+		var k := 1.0 - clampf(d / (reach + s.radius), 0.0, 1.0)
+		var push_dir := (fwd * 0.7 + dir * 0.3 + Vector3.UP * 0.35).normalized()
+		s.push(push_dir * GUST_PUSH * p * (0.45 + 0.55 * k))
+		if not s.is_photo():
+			s.take_damage(GUST_DAMAGE * (0.35 + 0.65 * k), "gust")
+	Fx.gust(Game.world, hand_l.global_position + fwd * 0.4, fwd, COLOR_GUST, reach)
+	Sfx.play("whoosh", -2.0, 0.7)
+	player.add_shake(0.12)
 
 
 func cast_reveal() -> void:
@@ -401,9 +413,10 @@ func cast_regenerate() -> void:
 	if Game.gauge < Game.GAUGE_MAX:
 		_fizzle("Regenerate 게이지가 아직 안 찼어요")
 		return
-	if Game.boss == null or Game.boss.dead:
+	if Game.boss == null:
 		return
 	Game.gauge = 0.0
+	Game.regens += 1
 	cast_anim = 1.0
 	Game.boss.receive_regenerate()
 
@@ -493,7 +506,7 @@ func throw_held() -> void:
 			continue
 		var p: Vector3 = aim_point + Vector3(randf_range(-1, 1), randf_range(-0.6, 0.6), randf_range(-1, 1)) * spread
 		var dir: Vector3 = (p - s.global_position).normalized()
-		s.throw(dir, THROW_SPEED * (1.0 + 0.25 * lvl) * randf_range(0.95, 1.05), 1.0 + 0.5 * lvl)
+		s.throw(dir, THROW_SPEED * (1.0 + 0.25 * lvl) * randf_range(0.95, 1.05))
 	cast_anim = 1.0
 	player.add_shake(0.1 + 0.02 * pieces.size())
 	Sfx.play("whoosh", -3.0, 1.1)
@@ -516,23 +529,6 @@ func archive_held() -> void:
 			s.release()
 	cast_anim = 1.0
 	Sfx.play("whoosh", -4.0, 1.5)
-
-
-## 방어막 판정. 0 = 못 막음, 1 = 반사, 2 = 퍼펙트 반사
-func shield_check(pos: Vector3) -> int:
-	if not shield_on:
-		return 0
-	var cam_pos: Vector3 = player.aim_origin()
-	var to := pos - cam_pos
-	var d := to.length()
-	if d > SHIELD_RANGE:
-		return 0
-	var fwd: Vector3 = player.aim_forward()
-	if d > 0.01 and fwd.dot(to / d) < 0.2:
-		return 0
-	if shield_time <= PERFECT_WINDOW:
-		return 2
-	return 1
 
 
 # --- 내부 ---
@@ -569,14 +565,6 @@ func _drop_held() -> void:
 	held.clear()
 	hold_by_hand = false
 	photo_decide = 0.0
-
-
-## 들고 있는 슬롭이 방패가 된다: pos에서 r 안에 들고 있는 슬롭이 있으면 true
-func blocks(pos: Vector3, r: float) -> bool:
-	for s in held:
-		if is_instance_valid(s) and not s.dead and s.global_position.distance_to(pos) < s.radius * 0.55 + r:
-			return true
-	return false
 
 
 func _fizzle(msg: String) -> void:
@@ -666,7 +654,7 @@ func _raycast(from: Vector3, to: Vector3, skip: Array[RID] = []) -> Dictionary:
 
 func _update_visuals(delta: float) -> void:
 	var k := minf(1.0, delta * 14.0)
-	# 손으로 조준 중이면 방어막과 오른손이 조준 방향을 따라간다
+	# 손으로 조준 중이면 오른손이 조준 방향을 따라간다
 	var aim_local := Vector3(0, 0, -1)
 	if player != null:
 		aim_local = (global_transform.basis.inverse() * player.aim_forward()).normalized()
@@ -676,22 +664,13 @@ func _update_visuals(delta: float) -> void:
 		orb_target = 0.025 + charge * 0.05 + sin(t * 30.0) * 0.003
 	orb.scale = orb.scale.lerp(Vector3.ONE * orb_target, k)
 	orb_mat.emission_energy_multiplier = 3.0 + charge * 6.0
-	# 방어막
-	var shield_target: float = 1.0 if shield_on else 0.0
-	shield_scale = lerpf(shield_scale, shield_target, k)
-	shield_root.visible = shield_scale > 0.02
-	var sb := Basis.IDENTITY
-	if absf(aim_local.y) < 0.99:
-		sb = Basis.looking_at(aim_local, Vector3.UP)
-	shield_root.transform = Transform3D(sb.scaled(Vector3.ONE * maxf(shield_scale, 0.001)), aim_local * 1.3 + Vector3(0, -0.1, 0))
-	var perfect := shield_on and shield_time <= PERFECT_WINDOW
-	shield_mat.albedo_color.a = 0.3 if perfect else 0.12
 	# 손: 시전 반동 + 숨쉬기 + 조준 방향 쪽으로 살짝
 	var bob := sin(t * 2.0) * 0.008
 	var lean := Vector3(aim_local.x, aim_local.y, 0.0) * 0.12
 	hand_r.position = hand_r.position.lerp(hand_r_base + lean + Vector3(0, bob, cast_anim * 0.08), k)
 	hand_r.rotation.x = cast_anim * 0.5 + charge * 0.3
-	var l_off: Vector3 = Vector3(0.12, 0.08, -0.1) if shield_on else Vector3.ZERO
+	# 돌풍을 쏘면 왼손을 앞으로 쭉 내민다
+	var l_off: Vector3 = Vector3(0.12, 0.06, -0.16) * gust_anim
 	if not held.is_empty():
 		l_off = Vector3(0.1, 0.12, -0.12)
 	hand_l.position = hand_l.position.lerp(hand_l_base + l_off + lean + Vector3(0, -bob, 0), k)

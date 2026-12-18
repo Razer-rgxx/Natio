@@ -1,6 +1,6 @@
 extends Node3D
-## 메인 씬. 경기장/조명/플레이어/보스/HUD를 코드로 조립한다.
-## 플레이어 뒤쪽(보스 반대편)에는 "사람 작품 보관함" 벽이 있어서, 구출한 사진이 여기에 걸린다.
+## 메인 씬. 경기장/조명/플레이어/찻지피티/HUD를 코드로 조립한다.
+## 플레이어 뒤쪽(찻지피티 반대편)에는 "사람 작품 보관함" 벽이 있어서, 구출한 사진이 여기에 걸린다.
 
 const Fx := preload("res://scripts/fx.gd")
 const Player := preload("res://scripts/player.gd")
@@ -59,7 +59,7 @@ func _process(delta: float) -> void:
 ## 시작할 때부터 슬롭이 좀 쌓여 있다. 플레이어 앞에는 같은 설명의 진짜 하나, 가짜 하나.
 func _spawn_start_pile() -> void:
 	for i in START_PILE:
-		var ang := randf_range(-PI, 0.0)  # 플레이어 앞(보스 쪽) 반원
+		var ang := randf_range(-PI, 0.0)  # 플레이어 앞(찻지피티 쪽) 반원
 		var r := randf_range(3.0, 12.0)
 		var p := Vector3(cos(ang) * r * 1.2, randf_range(0.5, 3.5), 2.0 + sin(ang) * r)
 		var s = Slop.new()
@@ -114,8 +114,8 @@ func _build_gallery() -> void:
 	var trim := Fx.mat(Color(1.0, 0.82, 0.4), 1.6)
 	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9, GALLERY_Z))
 	Fx.mesh(gallery, Fx.box(Vector3(w + 0.3, 0.12, 0.4)), trim, Vector3(0, GALLERY_BOTTOM - 0.9 + h, GALLERY_Z))
-	var title := Fx.label(gallery, "사람 작품 보관함", 240, Color(1.0, 0.88, 0.55),
-		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1), false, 0.0, Game.font_hand)
+	var title := Fx.label(gallery, "사람 작품 보관함", 192, Color(1.0, 0.88, 0.55),
+		Vector3(0, GALLERY_BOTTOM - 0.9 + h + 0.55, GALLERY_Z - 0.1), false, 0.0, Game.font_bold)
 	title.rotation.y = PI
 	title.pixel_size = 0.006
 	title.outline_size = 18
@@ -215,7 +215,7 @@ func _build_arena() -> void:
 		var ang := TAU * float(i) / float(count)
 		var p := Vector3(cos(ang), 0, sin(ang)) * (ARENA_RADIUS - 0.6)
 		if p.z < -ARENA_RADIUS * 0.7 or p.z > ARENA_RADIUS * 0.8:
-			continue  # 보스 쪽과 보관함 쪽은 비워 둔다
+			continue  # 찻지피티 쪽과 보관함 쪽은 비워 둔다
 		var rack := StaticBody3D.new()
 		rack.collision_layer = Game.LAYER_WORLD
 		rack.collision_mask = 0

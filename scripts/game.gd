@@ -2,11 +2,13 @@ extends Node
 ## 전역 상태와 밸런스 값. 오토로드 이름은 "Game".
 ## 규칙을 바꾸고 싶으면 아래 상수부터 건드리면 된다.
 ##
-## 핵심 규칙 (슬롭 홍수):
-##   찻지피티가 슬롭을 쏟아붓고, 슬롭은 경기장에 쌓인다.
-##   쌓인 슬롭의 양 + 맞은 공격(스팸)이 "슬롭 수위". 100%에서 3초 버티지 못하면 파묻혀서 패배.
+## 핵심 규칙 (슬롭 홍수 버티기):
+##   찻지피티는 싸우는 상대가 아니라 슬롭을 쏟아붓는 배경이다. 체력도 버전업도 없다.
+##   시간이 갈수록 더 많이, 더 빨리 쏟는다 (pour_rate 등). 슬롭은 경기장에 쌓인다.
+##   쌓인 슬롭의 양 + 실수로 오른 수위(스팸)가 "슬롭 수위". 100%에서 3초 버티지 못하면 파묻혀서 끝.
 ##   더미 속에 섞인 사람 작품(진짜 사진)을 찾아 보관함으로 보내면 큰 점수 + 주변 슬롭 정화.
 ##   AI가 만든 가짜 사진을 보관함에 보내거나 진짜를 부수면 수위가 확 오른다.
+##   슬롭을 일정 수 넘게 부술 때마다 프롬프트 카드(업그레이드)를 한 장 고른다.
 
 signal popup(text: String, color: Color)
 signal boss_said(text: String)
@@ -15,6 +17,7 @@ signal player_hurt
 signal upgrade_offered(choices: Array)
 signal combo_changed(combo: int)
 signal rescued_art(tex: String)
+signal stage_changed(stage: int)
 
 enum State { TITLE, PLAYING, PAUSED, UPGRADE, RESULT }
 
@@ -22,8 +25,7 @@ enum State { TITLE, PLAYING, PAUSED, UPGRADE, RESULT }
 ## OBVIOUS   = 누가 봐도 AI (새우 예수, 손가락 6개, 애니풍 프사, 충격 썸네일, 장황한 말풍선, 뭉개진 글씨 포스터)
 ## DISGUISED = 사람 사진처럼 생긴 AI 사진 (설명은 똑같고 그림 속 어딘가가 이상함)
 ## HUMAN     = 사람이 찍은/그린 진짜 (보관함으로 구출하면 큰 점수, 부수면 감점)
-## BULLET    = 찻지피티가 쏘는 말풍선 탄막
-enum Cat { OBVIOUS, DISGUISED, HUMAN, BULLET }
+enum Cat { OBVIOUS, DISGUISED, HUMAN }
 
 # --- 물리 레이어 (비트값) ---
 const LAYER_WORLD := 1
@@ -35,46 +37,54 @@ const LAYER_BOSS := 8
 const MAX_MANA := 100.0
 const MANA_REGEN := 16.0
 const GAUGE_MAX := 100.0
-const REGENERATE_DAMAGE := 30.0
 
 # --- 슬롭 수위 ---
 const CAPACITY := 200.0         # 수위 100% = 쌓인 슬롭 무게 합 (밈 1장 = 1, 가짜 사진 = 1.5)
 const BURY_TIME := 3.0          # 100%에서 이만큼 버티면 패배
-const SPAM_DECAY := 0.4         # 스팸(맞아서 오른 수위)은 초당 이만큼 + 쌓인 양의 3%씩 빠진다
+const SPAM_DECAY := 0.4         # 스팸(실수로 오른 수위)은 초당 이만큼 + 쌓인 양의 3%씩 빠진다
 const SPAM_MAX := 0.45          # 스팸은 수위 한도의 이 비율까지만 쌓인다
-const SPAM_FALL := 3.0          # 떨어지는 슬롭에 깔림
-const SPAM_BULLET := 4.0        # 말풍선 탄에 맞음
-const SPAM_LASER := 6.0         # 환각 레이저에 맞음
 const SPAM_HUMAN := 10.0        # 사람 작품을 부숨
 const SPAM_FAKE_ARCHIVED := 8.0 # 가짜 사진을 보관함에 보냄
 const RESCUE_PURGE := 14        # 사람 작품을 구하면 플레이어 주변 슬롭 이만큼 정화
 
-## 보스는 버전업하며 4번 싸운다. 마지막 버전을 이기면 승리.
-const VERSION_NAMES := ["찻지피티 1", "찻지피티 2 Turbo", "찻지피티 3 Pro", "찻지피티 4 Ultra Omni Max"]
-const LAST_VERSION := 4
+## 쏟는 양: 시간이 갈수록 늘어난다. 단계는 STAGE_TIME초마다 1씩 (화면 표시와 새 패턴용)
+const STAGE_TIME := 30.0
+const STAGE_BAR := 12          # HUD 단계 막대 칸 수. 12단계부터는 꽉 차고, 단계는 계속 오른다
+const POUR_START := 2.4         # 처음 초당 쏟는 슬롭 수(평균)
+const POUR_GROW := 0.03         # 1초 지날 때마다 이만큼 늘어난다
+const POUR_FULL := 9.0          # 이만큼 쏟을 때(3분 40초) 덤프·사진·토큰 폭주 간격이 가장 짧아진다
+const POUR_WIDE := 18.0         # 이만큼 쏟을 때(8분 40초) 쏟는 곳이 가장 넓고 빠르다
+const POUR_MAX := 40.0          # 안전장치 (21분). 경기장 슬롭 수는 boss.gd의 MAX_PIECES가 따로 막는다
+
+## 프롬프트 카드: 슬롭을 이만큼 부술 때마다 한 장. n번째 = CARD_FIRST + CARD_STEP*n + CARD_GROW*n*n
+const CARD_FIRST := 60
+const CARD_STEP := 100
+const CARD_GROW := 20
 
 const SCORE_MEME := 10
 const SCORE_FAKE := 150
-const SCORE_RING_OUT := 15
+const SCORE_RING_OUT := 15      # 경기장 밖으로 날려 보냄
+const SCORE_RETURN := 15        # 찻지피티 입에 도로 던져 넣음
 const SCORE_RESCUE := 500
-const SCORE_BULLET := 5
 const GAUGE_MEME := 0.35
 const GAUGE_FAKE := 6.0
 const GAUGE_RESCUE := 15.0
-const GAUGE_BULLET := 1.5
+const GAUGE_SLOWDOWN := 0.5     # Regenerate를 한 번 쓸 때마다 게이지가 이만큼 더 천천히 찬다 (1 / (1 + 0.5 x 쓴 횟수))
+const SAVE_PATH := "user://best.cfg"
 const COMBO_WINDOW := 0.6       # 이 시간 안에 연달아 부수면 연쇄
 const COMBO_MILESTONES := [10, 25, 50, 100, 200]
+const CARD_LOCK := 0.6          # 카드가 뜬 뒤 이 시간 동안은 클릭으로 못 고른다
 const PURGE_PER_FRAME := 12     # 대청소는 가까운 것부터 한 프레임에 이만큼씩 찢어진다
 
-## 버전 사이에 고르는 프롬프트 카드 (업그레이드). max = 최대 중첩
+## 슬롭을 많이 부수면 고르는 프롬프트 카드 (업그레이드). max = 최대 중첩
 const UPGRADES := [
 	{"id": "zap_cd", "prompt": "번개 좀 더 자주 쏘게 해줘", "effect": "번개 재사용 대기 -30%", "max": 2},
 	{"id": "chain", "prompt": "번개가 옆 슬롭까지 튀게 해줘", "effect": "번개 연쇄 +2", "max": 2},
 	{"id": "blast", "prompt": "불덩이 더 크게. 아주 크게", "effect": "폭발 범위 +40%", "max": 2},
 	{"id": "clump", "prompt": "한 번에 더 많이 집게 해줘", "effect": "염력으로 집는 슬롭 +4장", "max": 2},
-	{"id": "throw", "prompt": "던지는 힘 좀 키워줘", "effect": "던지기 위력 +50%", "max": 2},
+	{"id": "throw", "prompt": "던지는 힘 좀 키워줘", "effect": "던지는 속도 +25%, 꽂힐 때 튀는 범위 +40%", "max": 2},
 	{"id": "pop_boom", "prompt": "슬롭이 부서질 때 터지게 해줘", "effect": "밈 슬롭이 부서지면 15% 확률로 작은 폭발", "max": 2},
-	{"id": "shield", "prompt": "방어막 좀 아껴 쓰게 해줘", "effect": "방어막 마나 -40%, 퍼펙트 반사 피해 2배", "max": 1},
+	{"id": "gust", "prompt": "돌풍 좀 세게 불어 줘", "effect": "돌풍 범위·위력 +35%", "max": 2},
 	{"id": "mana", "prompt": "마나가 빨리 차게 해줘", "effect": "마나 회복 +50%", "max": 2},
 	{"id": "capacity", "prompt": "더미가 좀 쌓여도 버티게 해줘", "effect": "슬롭 수위 한도 +20%", "max": 2},
 	{"id": "auto_reveal", "prompt": "가짜 사진은 알아서 찾아줘", "effect": "8초마다 공짜 AI 판별", "max": 1},
@@ -95,22 +105,30 @@ var disguised_caught := 0
 var human_destroyed := 0
 var rescued := 0
 var fakes_archived := 0
-var reflects := 0
 var ring_outs := 0
+var returned := 0               # 찻지피티 입에 도로 던져 넣은 슬롭
+var regens := 0                 # Regenerate 쓴 횟수
 var best_combo := 0
 var biggest_blast := 0
-var victory := false
 var play_time := 0.0
-var version := 1
+var stage := 1
+var cards_taken := 0
+var next_card_at := CARD_FIRST
 var upgrades := {}
 var offer: Array = []
 var combo := 0
 var combo_time := -10.0
+var best_score := 0
+var best_time := 0.0
+var new_record := false
 
-## 글꼴: 사람(플레이어) 쪽은 손으로 쓴 느낌, 찻지피티(AI) 쪽은 매끈한 기본 글꼴.
-var font: Font        # 화면 글자 (도현체: 손으로 칠한 간판 느낌)
-var font_hand: Font   # 제목·큰 알림·도장 (동해독도체: 붓펜으로 휘갈긴 느낌)
-var font_ai: Font     # 찻지피티 창, 찻지피티 대사, 슬롭 속 글자 (Pretendard)
+## 글꼴: 전부 갈무리(픽셀 글꼴). 픽셀이 깨지지 않게 크기는 배수로 쓴다.
+##   font       갈무리11      12의 배수 (24, 36, 48 ...)
+##   font_bold  갈무리11 굵게 12의 배수
+##   font_small 갈무리9       10의 배수 (20, 30, 40)
+var font: Font
+var font_bold: Font
+var font_small: Font
 ## 씬이 새로 열릴 때마다 main.gd가 채워 넣는다.
 var player = null
 var boss = null
@@ -125,13 +143,10 @@ var _alarm_t := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	font_ai = load("res://assets/fonts/Pretendard-Bold.otf") as Font
-	font = load("res://assets/fonts/DoHyeon-Regular.ttf") as Font
-	font_hand = load("res://assets/fonts/EastSeaDokdo-Regular.ttf") as Font
-	# 도현체·동해독도체에 없는 기호(가운뎃점, 체크 등)는 Pretendard에서 빌려 온다
-	for f in [font, font_hand]:
-		if f is FontFile:
-			(f as FontFile).fallbacks = [font_ai]
+	font = load("res://assets/fonts/Galmuri11.ttf") as Font
+	font_bold = load("res://assets/fonts/Galmuri11-Bold.ttf") as Font
+	font_small = load("res://assets/fonts/Galmuri9.ttf") as Font
+	_load_best()
 	_setup_input()
 
 
@@ -147,13 +162,16 @@ func reset() -> void:
 	human_destroyed = 0
 	rescued = 0
 	fakes_archived = 0
-	reflects = 0
 	ring_outs = 0
+	returned = 0
+	regens = 0
 	best_combo = 0
 	biggest_blast = 0
-	victory = false
 	play_time = 0.0
-	version = 1
+	stage = 1
+	cards_taken = 0
+	next_card_at = CARD_FIRST
+	new_record = false
 	upgrades = {}
 	offer = []
 	combo = 0
@@ -206,10 +224,19 @@ static func keep_words(s: String) -> String:
 	return "".join(out)
 
 
-func version_name(v := -1) -> String:
-	if v < 0:
-		v = version
-	return VERSION_NAMES[clampi(v, 1, LAST_VERSION) - 1]
+## 지금 찻지피티가 쏟는 양 (초당 평균 슬롭 수). boss.gd가 쓴다.
+func pour_rate() -> float:
+	return minf(POUR_MAX, POUR_START + POUR_GROW * play_time)
+
+
+## 0 = 처음, 1 = 덤프·사진·토큰 폭주가 가장 잦음 (3분 40초부터)
+func intensity() -> float:
+	return clampf((pour_rate() - POUR_START) / (POUR_FULL - POUR_START), 0.0, 1.0)
+
+
+## 0 = 처음, 1 = 8분 40초. 쏟는 곳이 넓어지고 빨리 돌아다닌다
+func spread() -> float:
+	return clampf((pour_rate() - POUR_START) / (POUR_WIDE - POUR_START), 0.0, 1.0)
 
 
 func _process(delta: float) -> void:
@@ -223,6 +250,10 @@ func _process(delta: float) -> void:
 	if state != State.PLAYING:
 		return
 	play_time += delta
+	var st := 1 + int(play_time / STAGE_TIME)
+	if st != stage:
+		stage = st
+		stage_changed.emit(stage)
 	spam = clampf(spam - (SPAM_DECAY + spam * 0.03) * delta, 0.0, capacity() * SPAM_MAX)
 	_tick_bury(delta)
 	if combo > 0 and play_time - combo_time > COMBO_WINDOW:
@@ -237,15 +268,12 @@ func _process(delta: float) -> void:
 
 func _tick_bury(delta: float) -> void:
 	var lv := level()
-	if boss != null and is_instance_valid(boss) and boss.dead:
-		bury_time = 0.0  # 보스가 쓰러지는 중엔 안 진다
-		return
 	if lv >= 1.0:
 		if bury_time == 0.0:
 			popup.emit("슬롭에 파묻히는 중! 빨리 치우세요!", Color(1.0, 0.3, 0.25))
 		bury_time += delta
 		if bury_time >= BURY_TIME:
-			end_game(false)
+			end_game()
 	else:
 		bury_time = maxf(0.0, bury_time - delta * 2.0)
 	_alarm_t -= delta
@@ -262,6 +290,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			Sfx.play("click")
 			get_viewport().set_input_as_handled()
 		return
+	if state == State.UPGRADE and state_time < CARD_LOCK:
+		return  # 번개를 연타하던 손이 카드를 잘못 고르지 않게
 	if state == State.UPGRADE:
 		for i in 3:
 			if event.is_action_pressed("pick_%d" % (i + 1)):
@@ -318,13 +348,22 @@ func roll_upgrades() -> Array:
 	return pool.slice(0, 3)
 
 
-## 보스 한 버전을 이기면 boss.gd가 부른다
+## n번째 카드를 받는 박살 수
+static func card_threshold(n: int) -> int:
+	return CARD_FIRST + CARD_STEP * n + CARD_GROW * n * n
+
+
+## 박살 수가 다음 카드 기준을 넘으면 slop_removed가 (call_deferred로) 부른다
 func start_upgrade() -> void:
+	if state != State.PLAYING:
+		return
+	cards_taken += 1
+	next_card_at = card_threshold(cards_taken)
 	offer = roll_upgrades()
 	if offer.is_empty():
-		_next_version()
-		return
+		return  # 다 받았으면 카드 없이 계속
 	set_state(State.UPGRADE)
+	Sfx.play("ping")
 	upgrade_offered.emit(offer)
 
 
@@ -335,15 +374,8 @@ func choose_upgrade(i: int) -> void:
 	var id: String = u["id"]
 	upgrades[id] = up(id) + 1
 	Sfx.play("click")
-	popup.emit("프롬프트 적용: " + str(u["effect"]), Color(0.6, 1.0, 0.8))
-	_next_version()
-
-
-func _next_version() -> void:
-	version = mini(version + 1, LAST_VERSION)
 	set_state(State.PLAYING)
-	if boss != null and is_instance_valid(boss):
-		boss.start_version(version)
+	popup.emit("프롬프트 적용: " + str(u["effect"]), Color(0.6, 1.0, 0.8))
 
 
 func mana_regen() -> float:
@@ -368,20 +400,17 @@ func add_slop_weight(w: float) -> void:
 # --- 점수/피해 ---
 
 func add_gauge(amount: float) -> void:
-	gauge = minf(GAUGE_MAX, gauge + amount * (1.0 + 0.5 * up("gauge")))
+	gauge = minf(GAUGE_MAX, gauge + amount * gauge_rate())
 
 
-## 플레이어가 맞았다. 하트 대신 슬롭 수위가 오른다. 무적 시간 판정은 player.gd의 take_hit에서 한다.
-func damage_player(reason: String, amount: float) -> void:
-	if state != State.PLAYING:
-		return
-	spam += amount
-	player_hurt.emit()
-	popup.emit("%s  수위 +%d" % [reason, roundi(amount)], Color(1.0, 0.35, 0.35))
-	Sfx.play("hurt")
+## 게이지 차는 배율: 업그레이드로 빨라지고, Regenerate를 쓸수록 느려진다
+## (쏟는 양이 많아지면 밈도 많이 부수니까, 이게 없으면 후반엔 몇 초마다 경기장을 비울 수 있다)
+func gauge_rate() -> float:
+	return (1.0 + 0.5 * up("gauge")) / (1.0 + GAUGE_SLOWDOWN * regens)
 
 
 ## 슬롭 한 장이 사라질 때 slop.gd가 부른다. how = break / ringout / boss / archive / purge
+## (boss = 던진 슬롭이 찻지피티 입에 도로 들어감)
 func slop_removed(s, how: String, at: Vector3) -> void:
 	var cat: int = s.category
 	if cat == Cat.HUMAN:
@@ -416,6 +445,9 @@ func slop_removed(s, how: String, at: Vector3) -> void:
 	if how == "ringout":
 		ring_outs += 1
 		base += SCORE_RING_OUT
+	elif how == "boss":
+		returned += 1
+		base += SCORE_RETURN
 	if play_time - combo_time < COMBO_WINDOW:
 		combo += 1
 	else:
@@ -428,6 +460,9 @@ func slop_removed(s, how: String, at: Vector3) -> void:
 		Sfx.play("shred", -3.0, 1.0 + minf(combo, 30) * 0.02, at)
 	if combo in COMBO_MILESTONES:
 		popup.emit("연쇄 x%d!" % combo, Color(1.0, 0.65, 0.2))
+	if fill and slop_destroyed >= next_card_at and state == State.PLAYING:
+		next_card_at = 1 << 30  # 카드가 뜰 때까지 한 번만
+		call_deferred("start_upgrade")
 
 
 func combo_mult() -> float:
@@ -461,16 +496,11 @@ func _on_human_lost(how: String) -> void:
 		boss.on_human_destroyed()
 
 
-## 말풍선 탄을 터뜨렸을 때 bullet.gd가 부른다
-func on_bullet_popped() -> int:
-	score += SCORE_BULLET
-	add_gauge(GAUGE_BULLET)
-	return SCORE_BULLET
-
-
-## 던진 슬롭이 보스에 맞았을 때 (짧은 멈칫)
+## 던진 슬롭이 찻지피티 입에 들어갔을 때 (짧은 멈칫)
 func on_throw_hit() -> void:
 	Sfx.play("boss_hit", -2.0)
+	if boss != null and is_instance_valid(boss):
+		boss.poke(1.0)
 	if _throw_stop_cd <= 0.0:
 		_throw_stop_cd = 0.15
 		hitstop(0.045, 0.05)
@@ -484,7 +514,7 @@ func hitstop(sec: float, scale := 0.05) -> void:
 	_hitstop_left = maxf(_hitstop_left, sec)
 
 
-## 폭발: 반경 안의 슬롭에 피해(가운데일수록 큼) + 밀쳐내기. 보스 피해는 부른 쪽에서 따로 준다.
+## 폭발: 반경 안의 슬롭에 피해(가운데일수록 큼) + 밀쳐내기.
 ## 부순 개수를 돌려준다.
 func blast(pos: Vector3, radius: float, damage: float, knock: float, source: String) -> int:
 	var kills := 0
@@ -521,15 +551,14 @@ func chain_blast(pos: Vector3) -> void:
 	fx.explosion(world, pos, 2.6, Color(1.0, 0.6, 0.2))
 	Sfx.play("pop", -4.0, 1.0, pos)
 	blast(pos, 2.6, 1.6, 9.0, "chain")  # 1.6 = 밈 슬롭 대부분을 한 번에 부수는 피해
-	if boss != null and is_instance_valid(boss) and boss.is_point_near(pos, 2.6):
-		boss.take_damage(2.0, "chain")
 
 
 ## 던진 슬롭이 더미에 꽂혔을 때 주변을 튕겨 낸다 (call_deferred로 부른다)
 func splash(pos: Vector3) -> void:
 	if world == null or not is_instance_valid(world):
 		return
-	blast(pos, 1.8, 0.5, 7.0, "splash")
+	var k := 1.0 + 0.4 * up("throw")
+	blast(pos, 1.8 * k, 0.5 * k, 7.0, "splash")
 
 
 ## 대청소: origin에서 가까운 슬롭부터 차례로 찢어 버린다 (사람 작품은 남긴다).
@@ -559,32 +588,54 @@ func _run_purge() -> void:
 			n += 1
 
 
-func end_game(won: bool) -> void:
+## 슬롭에 파묻혔다 (끝은 이것 하나뿐)
+func end_game() -> void:
 	if state == State.RESULT:
 		return
-	victory = won
-	Sfx.play("rescue" if won else "power_down")
+	Sfx.play("power_down")
+	new_record = score > best_score
+	if new_record:
+		best_score = score
+	best_time = maxf(best_time, play_time)
+	_save_best()
 	set_state(State.RESULT)
 
 
-func play_time_text() -> String:
-	var total := int(play_time)
+static func time_text(sec: float) -> String:
+	var total := int(sec)
+	if total < 60:
+		return "%d초" % total
 	return "%d분 %02d초" % [total / 60, total % 60]
+
+
+func play_time_text() -> String:
+	return time_text(play_time)
 
 
 ## 결과 카드 텍스트 (복사 버튼용)
 func result_text() -> String:
 	var t := "[찻지피티 슬롭 파괴]\n"
+	t += "%s 버티고 슬롭에 파묻힘 (쏟는 양 %d단계)\n" % [play_time_text(), stage]
 	t += "슬롭 %d장 박살, 사람 작품 %d점 구출\n" % [slop_destroyed, rescued]
 	t += "가짜 사진 적발 %d장, 한 방에 최대 %d장, 최대 %d 연쇄\n" % [disguised_caught, biggest_blast, best_combo]
 	if human_destroyed > 0 or fakes_archived > 0:
 		t += "실수: 진짜를 %d번 부수고, 가짜를 %d번 보관함\n" % [human_destroyed, fakes_archived]
-	if victory:
-		t += "결과: %s까지 전부 격파 (%s)\n" % [version_name(LAST_VERSION), play_time_text()]
-	else:
-		t += "결과: %s에서 슬롭에 파묻힘 (%s 버팀)\n" % [version_name(), play_time_text()]
 	t += "점수 %d" % score
 	return t
+
+
+func _load_best() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SAVE_PATH) == OK:
+		best_score = int(cf.get_value("best", "score", 0))
+		best_time = float(cf.get_value("best", "time", 0.0))
+
+
+func _save_best() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("best", "score", best_score)
+	cf.set_value("best", "time", best_time)
+	cf.save(SAVE_PATH)
 
 
 # --- 입력 (한글 자판에서도 되도록 물리 키 기준) ---
@@ -610,9 +661,9 @@ func _setup_input() -> void:
 	_bind_key("pick_2", KEY_2)
 	_bind_key("pick_3", KEY_3)
 	_bind_mouse("cast", MOUSE_BUTTON_LEFT)
-	_bind_mouse("shield", MOUSE_BUTTON_RIGHT)
+	_bind_mouse("gust", MOUSE_BUTTON_RIGHT)
 	# 트랙패드용 보조 키
-	_bind_key("shield", KEY_F)
+	_bind_key("gust", KEY_F)
 
 
 func _bind_key(action: StringName, key: Key) -> void:

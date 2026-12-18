@@ -34,13 +34,13 @@ MODEL_URL = (
 GESTURES = ["None", "Closed_Fist", "Open_Palm", "Pointing_Up", "Victory", "Thumb_Up", "Thumb_Down", "ILoveYou"]
 LABELS = {  # 카메라 창에 띄울 이름 (OpenCV 글꼴은 한글이 안 되므로 영어)
     "None": "-",
-    "Closed_Fist": "FIST  grab / charge fireball",
-    "Open_Palm": "PALM  shield",
+    "Closed_Fist": "FIST  charge fireball (open = fire)",
+    "Open_Palm": "PALM  gust",
     "Pointing_Up": "POINT  lightning",
     "Victory": "V  reveal AI",
-    "Thumb_Up": "THUMB UP  start / pick",
+    "Thumb_Up": "THUMB UP  start / pick / archive photo",
     "Thumb_Down": "THUMB DOWN  Regenerate",
-    "ILoveYou": "ROCK",
+    "ILoveYou": "ROCK  grab (release = throw)",
 }
 
 # 손가락 뼈대 (그리기용)

@@ -1,5 +1,5 @@
 extends CharacterBody3D
-## 1인칭 마법사. 이동/시점/대시/피격만 맡고, 마법은 spell_caster.gd가 맡는다.
+## 1인칭 마법사. 이동/시점/대시만 맡고, 마법은 spell_caster.gd가 맡는다. 공격받는 일은 없다.
 ## 손동작 인식이 켜져 있으면 손 위치가 조준점이 되고, 손을 화면 끝으로 가져가면 시점이 돈다.
 
 const SpellCaster := preload("res://scripts/spell_caster.gd")
@@ -15,7 +15,6 @@ const DASH_COOLDOWN := 0.9
 const MOUSE_SENS := 0.0025
 const ARENA_RADIUS := 18.5
 const EYE_HEIGHT := 1.6
-const HIT_INVULN := 1.1
 const HAND_EDGE := 0.12        # 손이 화면 양 끝 이 비율 안으로 가면 시점이 돈다
 const HAND_TURN_SPEED := 2.4   # rad/s
 const HAND_PITCH_SPEED := 1.2
@@ -31,7 +30,6 @@ var pitch := 0.0
 var dash_time := 0.0
 var dash_cd := 0.0
 var dash_dir := Vector3.ZERO
-var invuln := 0.0
 var shake := 0.0
 
 
@@ -92,9 +90,8 @@ func _physics_process(delta: float) -> void:
 		wish = wish.normalized() * WALK_SPEED
 
 	dash_cd = maxf(0.0, dash_cd - delta)
-	invuln = maxf(0.0, invuln - delta)
 
-	# 대시: 짧게 빠르게 미끄러지며 그동안은 무적 (회피용)
+	# 대시: 짧게 빠르게 미끄러진다. 더미를 뚫고 지나가면 슬롭이 날아간다
 	if playing and Input.is_action_just_pressed("dash") and dash_cd <= 0.0:
 		if wish.length() > 0.1:
 			dash_dir = wish.normalized()
@@ -104,7 +101,6 @@ func _physics_process(delta: float) -> void:
 		dash_dir = dash_dir.normalized()
 		dash_time = DASH_TIME
 		dash_cd = DASH_COOLDOWN
-		invuln = maxf(invuln, DASH_TIME + 0.12)
 
 	if dash_time > 0.0:
 		dash_time -= delta
@@ -221,13 +217,3 @@ func aim_forward() -> Vector3:
 
 func add_shake(amount: float) -> void:
 	shake = minf(1.5, shake + amount)
-
-
-## 맞으면 true. 대시 중이거나 방금 맞았으면 무시한다. amount = 오르는 슬롭 수위
-func take_hit(reason: String, amount: float) -> bool:
-	if invuln > 0.0 or not Game.is_playing():
-		return false
-	invuln = HIT_INVULN
-	shake = 1.0
-	Game.damage_player(reason, amount)
-	return true
