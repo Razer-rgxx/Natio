@@ -63,7 +63,22 @@ const POINT := [
 	"...XXXXXXX..",
 ]
 
-var shape := "arrow"   # arrow 화살표 / open 잡을 수 있음 / closed 잡는 중 / point 누를 수 있는 버튼 / fling 방금 던짐
+## 사람이 팝업 조각 검을 쥐고 있을 때: 벨 방향을 겨누는 십자
+const AIM := [
+	"....XXX....",
+	"....XWX....",
+	"....XWX....",
+	"....XWX....",
+	"XXXXX.XXXXX",
+	"XWWW...WWWX",
+	"XXXXX.XXXXX",
+	"....XWX....",
+	"....XWX....",
+	"....XWX....",
+	"....XXX....",
+]
+
+var shape := "arrow"   # arrow 화살표 / open 잡을 수 있음 / closed 잡는 중 / point 누를 수 있는 버튼 / fling 방금 던짐 / blade 조각 검으로 겨눔
 var vel := Vector2.ZERO
 
 
@@ -102,7 +117,10 @@ func _draw() -> void:
 			for k in 4:
 				var p := (o - d * k * 1.5).round()
 				draw_rect(Rect2(p, Vector2(1, 1)), Color(Game.TEXT, 0.8 - k * 0.18))
-	var white := Game.TEXT
+	elif shape == "blade":
+		art = AIM
+		hot = Vector2(5, 5)
+	var white := Game.TEXT if shape != "blade" else Game.PINK
 	var black := Color(0.05, 0.04, 0.08)
 	for y in art.size():
 		var row: String = art[y]

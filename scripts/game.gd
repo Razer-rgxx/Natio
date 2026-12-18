@@ -56,8 +56,12 @@ const ARMED_TIME := 2.5         # 던진 뒤 이 시간 안에 맞아야 들어�
 const CLOSE_DMG := 120          # 광고창 X를 누르면
 const CRUSH_DMG := 15           # 광고 팝업이 박살 나거나 휴지통에 들어가면 (광고 수익이 날아감)
 const CRUSH_SPEED := 240.0      # 이보다 세게 찍어야 팝업이 박살 난다
-const GIFT_HEAL := 12
-const BLOCKER_DMG := 40         # 화면 끝에 낀 "광고 차단기.exe"를 뽑아내면           # 광고창 "받기 ▶"가 진짜 선물일 때
+const GIFT_HEAL := 12           # 광고창 "받기 ▶"가 진짜 선물일 때
+const BLOCKER_DMG := 40         # 화면 끝에 낀 "광고 차단기.exe"를 뽑아내면
+const STRIP_LIFE := 8.0         # 박살 난 팝업에서 떨어진 분홍 띠 조각이 남아 있는 시간
+const BLADE_TIME := 3.0         # 그 조각을 사람한테 갖다 대면 이 시간 동안 검으로 쥔다
+const BLADE_DMG := 10           # 조각 검으로 광고창을 베면
+const BLADE_BIG := 30           # 내려찍고 바닥에 박혀 있는 광고창을 베면
 const TEAR_DMG := 25            # 광고 체력바 끝을 잡아 찢으면
 const TEAR_COOLDOWN := 8.0
 const ALARM_EVERY := 30.0       # 시계가 이 초마다 알람을 울리고 팝업을 내보낸다
@@ -144,6 +148,7 @@ func reset() -> void:
 	stats = {
 		"dealt": 0, "caught": 0, "hits": 0, "blocks": 0, "ripped": 0, "reattached": 0,
 		"closes": 0, "tears": 0, "taken": 0, "kicks": 0, "crushed": 0, "trashed": 0, "gifts": 0,
+		"blades": 0, "slashes": 0, "deflects": 0,
 	}
 
 

@@ -4,6 +4,7 @@ extends Node2D
 ##   좌클릭 뗌    = 놓기. 마우스를 빨리 움직이며 떼면 그 속도로 던진다
 ##   우클릭       = 숫자 글자 뜯기 / 들고 있으면 90도 돌리기
 ##   휠           = 들고 있는 것 조금씩 돌리기
+##   사람이 팝업 조각 검을 쥐고 있는 동안은 좌클릭 = 커서 쪽으로 베기 (잡기 대신)
 
 const PICK_RADIUS := 7.0
 const SWEEP_RADIUS := 6.0
@@ -47,7 +48,8 @@ func _physics_process(delta: float) -> void:
 	elif left_down and active():
 		_sweep_catch()
 	hover = null
-	if holding == null and active():
+	var blade := _blade_on()
+	if holding == null and active() and not blade:
 		var t := targets_at(mouse, 0.0)
 		if t.is_empty():
 			t = targets_at(mouse, PICK_RADIUS)
@@ -56,7 +58,9 @@ func _physics_process(delta: float) -> void:
 	var cur = Game.main.cursor if Game.main else null
 	if cur:
 		var sh := "arrow"
-		if holding != null:
+		if blade and holding == null:
+			sh = "blade"
+		elif holding != null:
 			sh = "closed"
 		elif hover != null and hover.has_method("is_button_at") and hover.is_button_at(mouse):
 			sh = "point"
@@ -77,7 +81,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		left_down = mb.pressed
 		if mb.pressed:
 			if active() and holding == null:
-				press_at(mouse, MOUSE_BUTTON_LEFT)
+				if _blade_on():
+					left_down = false   # 베는 중엔 누른 채 휘둘러 낚아채기 안 함
+					Game.player.swing_at(mouse)
+				else:
+					press_at(mouse, MOUSE_BUTTON_LEFT)
 		else:
 			drop()
 	elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
@@ -111,6 +119,18 @@ func hold(o, point: Vector2) -> void:
 	holding = o
 	if o.has_method("grab"):
 		o.grab(point)
+
+
+## 사람이 팝업 조각 검을 쥐고 있나
+func _blade_on() -> bool:
+	return is_instance_valid(Game.player) and Game.player.has_method("has_blade") and Game.player.has_blade()
+
+
+## 들고 있던 게 사라진다 (팝업 조각을 사람이 받아 쥠). 던지지 않고 그냥 손을 비운다
+func let_go(o) -> void:
+	if holding == o:
+		holding = null
+	left_down = false
 
 
 func drop() -> void:

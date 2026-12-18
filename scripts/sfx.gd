@@ -7,12 +7,12 @@ const NAMES := [
 	"grab", "catch", "throw", "hit", "boss_hit", "block", "chop", "snap", "rip", "split",
 	"shot", "slam", "clang", "jingle", "error", "close", "pop", "drop", "glass", "crack",
 	"hurt", "ouch", "jump", "land", "dash", "ready", "game_over", "crunch", "revive", "win",
-	"alarm", "click", "blip", "tear", "fanfare", "popup", "lose", "thud",
+	"alarm", "click", "blip", "tear", "fanfare", "popup", "lose", "thud", "swish", "slash",
 ]
 ## 같은 소리를 다시 낼 수 있는 최소 간격(ms)
 const MIN_GAP := {
 	"hit": 30, "pop": 30, "block": 40, "shot": 45, "blip": 60, "rip": 30, "split": 40,
-	"land": 80, "crack": 40, "catch": 30, "snap": 40, "thud": 70,
+	"land": 80, "crack": 40, "catch": 30, "snap": 40, "thud": 70, "swish": 60, "slash": 40,
 }
 const VOICES := 24
 

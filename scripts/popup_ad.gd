@@ -4,6 +4,7 @@ extends UiBody
 ## X는 가짜일 때가 많다: 누르면 팝업이 하나 더 생긴다. 진짜로 닫히는 건 아래 "오늘 하루 보지 않기".
 ## 집어서 방패로 쓰거나 광고창에 던지면 들어간다. 한 번 잡으면 그때부터는 중력을 받는다.
 ## 창 겹치기: 다른 창(체력바, 팝업, 일시정지 창 ...)으로 세게 찍으면 박살 나고, 광고 수익이 날아가서 광고창이 깎인다.
+## 박살 나면 분홍 제목 띠 한 토막이 떨어진다 (ad_strip.gd: 사람한테 갖다 대면 3초짜리 검).
 ## 휴지통 아이콘에 던져 넣어도 지워진다(같이 깎인다). 광고창 내려찍기에 깔려도 박살 난다.
 
 const SZ := Vector2(112, 52)
@@ -82,8 +83,9 @@ func _on_body_entered(b: Node) -> void:
 		b.crush("")
 
 
-## 박살 (창 겹치기, 내려찍기에 깔림). 광고 수익이 날아가서 광고창이 깎인다
-func crush(label: String) -> void:
+## 박살 (창 겹치기, 내려찍기에 깔림). 광고 수익이 날아가서 광고창이 깎인다.
+## 분홍 제목 띠가 한 토막 떨어진다: 사람한테 갖다 대면 잠깐 검이 된다 (조각 검으로 벤 팝업은 산산조각이라 안 남는다)
+func crush(label: String, drop_strip := true) -> void:
 	if crushed:
 		return
 	crushed = true
@@ -92,6 +94,13 @@ func crush(label: String) -> void:
 	Game.hitstop(0.05, 0.05)
 	if Game.fx:
 		Game.fx.shake(3.0, Vector2.DOWN)
+	if drop_strip and Game.main:
+		var s := AdStrip.new()
+		s.position = to_global(Vector2(0, -SZ.y * 0.5 + 7.0))
+		s.rotation = rotation
+		s.linear_velocity = Vector2(randf_range(-60, 60), -170)
+		s.angular_velocity = randf_range(-6, 6)
+		Game.main.spawn.call_deferred(s)
 	shatter(18)
 
 

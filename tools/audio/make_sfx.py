@@ -191,6 +191,13 @@ def make_all() -> None:
     write("win", notes([523, 659, 784, 1047, 0, 784, 0, 1047, 1047, 1319], 0.09, "square", 0.1, 0.5), 0.7)
     write("click", beep(0.04, 1800, "square", decay=0.012, duty=0.25), 0.4)
     write("blip", beep(0.05, 2400, "square", decay=0.015, duty=0.25), 0.35)
+    # 팝업 조각 검: 휘두르는 바람 소리, 베이는 소리
+    c = n(0.16)
+    sweep = lambda i: 900 + 5200 * math.sin(math.pi * min(1.0, i / c))
+    write("swish", mul(highpass(lowpass(noise(c), sweep), 700), env(c, 0.03, 0.05)), 0.5)
+    write("slash", soft(mix(n(0.22), (0, gain(mul(highpass(noise(n(0.12)), 2500), env(n(0.12), 0.001, 0.03)), 1.0)),
+                             (0, gain(beep(0.14, lambda t: 2200 - 9000 * t, "saw", decay=0.04), 0.5)),
+                             (0, gain(thump(0.16, 260, 70, 0.05), 0.9))), 1.4), 0.75)
 
 
 if __name__ == "__main__":
