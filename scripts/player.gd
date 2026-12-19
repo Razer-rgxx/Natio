@@ -54,7 +54,6 @@ var calm_t := 0.0        # 검을 쥐고 안 휘두른 시간
 var sag := 0.0           # 0 = 치켜듦, 1 = 칼끝을 바닥에 툭 기댐
 var sag_v := 0.0
 var drag_t := 0.0
-var look := 0            # 주인공 후보 비교용: 0 지금, 1 시스템 청소부, 2 불량 프로세스, 3 현장 인부
 
 
 func _ready() -> void:
@@ -491,11 +490,12 @@ func _draw_blade() -> void:
 	draw_set_transform(hand, ang, Vector2(1.0, flip))
 	draw_texture(BladeArt.tex(blade_uses <= 0), -BladeArt.GRIP)
 	draw_set_transform(Vector2.ZERO)
-	# 주먹: 몸과 같은 색·테두리
+	# 주먹: 흰 장갑, 몸과 같은 테두리
 	var fist := Rect2(hand - Vector2(1, 1), Vector2(3, 3))
-	draw_rect(fist.grow(2.0), Color(0.65, 0.7, 1.0, 0.55) if look == 0 else HERO_RIM)
-	draw_rect(fist.grow(1.0), Color(0.08, 0.07, 0.12))
-	draw_rect(fist, [Color(0.78, 0.78, 0.84), Game.TEXT, Color(0.32, 0.28, 0.42), Color(0.78, 0.78, 0.84)][look])
+	var dead := Game.state == Game.State.DYING
+	draw_rect(fist.grow(2.0), RIM if not dead else Color(0.42, 0.36, 0.48))
+	draw_rect(fist.grow(1.0), OUTLINE)
+	draw_rect(fist, GLOVE if not dead else Color(0.55, 0.53, 0.58))
 
 
 ## 휘두른 자리: 칼끝 쪽이 두껍고 꼬리로 갈수록 가는 초승달.
@@ -525,224 +525,115 @@ func _draw_smear(hand: Vector2, tail: float, head: float) -> void:
 		draw_colored_polygon(poly, layer[1])
 
 
-# --- 그리기: 기본 프로필 사진 사람 ---
+# --- 그리기: 시스템 청소부 ---
+## 머리가 선택 박스(점선이 돌고 모서리에 손잡이), 몸은 얇은 남색 슈트. 포인트 색은 청록 눈 하나 (분홍 칼날과 안 겹친다).
+## 바깥 테두리를 밝게 한 겹 더 둘러서 어두운 남보라 바닥에서 안 묻히게 한다.
+## 검을 들면 상체가 한 칸 뒤로 쏠리고(무게중심), 검 든 쪽 어깨가 솟고 팔이 주먹까지 내려온다.
 
-const HEAD := [Rect2(-3, -12, 6, 1), Rect2(-4, -11, 8, 6), Rect2(-3, -5, 6, 1)]
-const BODY := [Rect2(-4, -3, 8, 1), Rect2(-6, -2, 12, 1), Rect2(-7, -1, 14, 7)]
+const SUIT := Color(0.26, 0.28, 0.4)
+const PANTS := Color(0.19, 0.2, 0.29)
+const SCREEN := Color(0.1, 0.12, 0.22)       # 선택 박스 안쪽
+const OUTLINE := Color(0.06, 0.05, 0.09)
+const RIM := Color(0.66, 0.68, 0.92)          # 밝은 바깥 테두리
+const EYE := Color(0.35, 0.95, 1.0)
+const GLOVE := Color(0.94, 0.91, 0.85)   # 흰 장갑 (글자색)
+
+
+## 검을 들면 상체가 뒤로 한 칸
+func _lean() -> float:
+	return -facing if blade_t > 0.0 else 0.0
+
+
+func _head_rect() -> Rect2:
+	return Rect2(-4 + _lean(), -14, 9, 9)
+
+
+func _torso() -> Array:
+	var bx := _lean()
+	var t := [Rect2(-5 + bx, -3, 10, 2), Rect2(-4 + bx, -1, 8, 7)]
+	if blade_t > 0.0:
+		var sh := facing * 5.0 + bx
+		var hx := facing * 7.0
+		t.append(Rect2(sh - 2.0, -4, 4, 3))                              # 솟은 어깨
+		t.append(Rect2(minf(sh, hx) - 1.0, -2, absf(hx - sh) + 2.0, 4))  # 팔
+	return t
+
+
+func _legs() -> Array:
+	var legs := [Rect2(-5, 6, 3, 6), Rect2(2, 6, 3, 6)]
+	var step := int(walk_t * 2.0) % 2 if is_on_floor() and absf(velocity.x) > 10.0 else -1
+	if step == 0:
+		legs[0] = Rect2(-5, 6, 3, 4)
+	elif step == 1:
+		legs[1] = Rect2(2, 6, 3, 4)
+	if not is_on_floor():
+		legs = [Rect2(-5, 6, 3, 4), Rect2(2, 6, 3, 6)]
+	return legs
 
 
 func _draw() -> void:
 	for g in ghosts:
 		var gp: Vector2 = g[0] - global_position
 		var a: float = g[1] / 0.18 * 0.4
-		for r in HEAD + BODY:
+		for r in _torso() + [_head_rect()]:
 			draw_rect(Rect2(r.position + gp, r.size), Color(Game.BLUE, a))
-	if invuln > 0.0 and int(invuln * 20.0) % 2 == 0 and look != 2:
-		_draw_blade()
-		return
-	if look > 0:
-		_draw_hero()
+	if invuln > 0.0 and int(invuln * 20.0) % 2 == 0:
 		_draw_blade()
 		return
 	var dead := Game.state == Game.State.DYING
-	var col := Color(0.78, 0.78, 0.84) if not dead else Color(0.45, 0.43, 0.5)
-	var dark := Color(0.08, 0.07, 0.12)
-	var sy := 1.0 - squash * 0.25
-	var sx := 1.0 + squash * 0.2
-	draw_set_transform(Vector2(0, 12.0 * (1.0 - sy)), 0.0, Vector2(sx, sy))
-	var step := int(walk_t * 2.0) % 2 if is_on_floor() and absf(velocity.x) > 10.0 else -1
-	var legs := [Rect2(-5, 6, 4, 6), Rect2(1, 6, 4, 6)]
-	if step == 0:
-		legs[0] = Rect2(-5, 6, 4, 4)
-	elif step == 1:
-		legs[1] = Rect2(1, 6, 4, 4)
-	if not is_on_floor():
-		legs = [Rect2(-5, 6, 4, 4), Rect2(1, 6, 4, 6)]
-	var parts: Array = HEAD + BODY + legs
-	# 림라이트: 어두운 배경에서도 사람이 바로 보이게 밝은 테두리를 한 겹 더
-	var rim := Color(0.65, 0.7, 1.0, 0.55) if not dead else Color(0.5, 0.4, 0.5, 0.4)
-	for r in parts:
-		draw_rect(r.grow(2.0), rim)
-	for r in parts:
-		draw_rect(r.grow(1.0), dark)
-	for r in parts:
-		draw_rect(r, col)
-	# 눈 (보는 쪽으로 한 칸)
-	var ex := 1.0 if facing > 0.0 else -1.0
-	if dead:
-		for e in [-3.0, 2.0]:
-			draw_rect(Rect2(e + ex - 1.0, -10, 1, 1), dark)
-			draw_rect(Rect2(e + ex + 1.0, -10, 1, 1), dark)
-			draw_rect(Rect2(e + ex, -9, 1, 1), dark)
-			draw_rect(Rect2(e + ex - 1.0, -8, 1, 1), dark)
-			draw_rect(Rect2(e + ex + 1.0, -8, 1, 1), dark)
-	else:
-		draw_rect(Rect2(-3 + ex, -9, 1, 2), dark)
-		draw_rect(Rect2(2 + ex, -9, 1, 2), dark)
-	draw_set_transform(Vector2.ZERO)
-	_draw_blade()
-
-
-# --- 주인공 후보 (비교용) ---
-
-const HERO_RIM := Color(0.66, 0.68, 0.92)    # 밝은 바깥 테두리: 어두운 바닥에서 안 묻히게
-const HERO_DARK := Color(0.06, 0.05, 0.09)
-const CYAN := Color(0.35, 0.95, 1.0)
-const LIME := Color(0.62, 1.0, 0.35)
-const HARDHAT := Color(1.0, 0.82, 0.18)
-
-
-func _hero_legs(w: float) -> Array:
-	var legs := [Rect2(-5, 6, w, 6), Rect2(5 - w, 6, w, 6)]
-	var step := int(walk_t * 2.0) % 2 if is_on_floor() and absf(velocity.x) > 10.0 else -1
-	if step == 0:
-		legs[0] = Rect2(-5, 6, w, 4)
-	elif step == 1:
-		legs[1] = Rect2(5 - w, 6, w, 4)
-	if not is_on_floor():
-		legs = [Rect2(-5, 6, w, 4), Rect2(5 - w, 6, w, 6)]
-	return legs
-
-
-func _draw_hero() -> void:
-	var hold := blade_t > 0.0
-	var bx := -facing if hold else 0.0          # 검을 들면 상체가 한 칸 뒤로 (무게중심이 뒤로 쏠림)
-	var ex := 1.0 if facing > 0.0 else -1.0
+	var suit := SUIT if not dead else Color(0.24, 0.23, 0.28)
+	var pants := PANTS if not dead else Color(0.18, 0.17, 0.21)
+	var rim := RIM if not dead else Color(0.42, 0.36, 0.48)
 	var sy := 1.0 - squash * 0.25
 	var sx := 1.0 + squash * 0.2
 	draw_set_transform(Vector2(0, 12.0 * (1.0 - sy)), 0.0, Vector2(sx, sy))
 	var parts := []
-	var body_col := Color(0.78, 0.78, 0.84)
-	var leg_col := body_col
-	match look:
-		1:
-			body_col = Color(0.26, 0.28, 0.4)
-			leg_col = Color(0.19, 0.2, 0.29)
-			parts.append([Rect2(-5 + bx, -3, 10, 2), body_col])
-			parts.append([Rect2(-4 + bx, -1, 8, 7), body_col])
-			for l in _hero_legs(3):
-				parts.append([l, leg_col])
-		2:
-			body_col = Color(0.32, 0.28, 0.42)
-			leg_col = Color(0.21, 0.18, 0.28)
-			parts.append([Rect2(-6 + bx, -3, 12, 2), body_col])
-			parts.append([Rect2(-6 + bx, -1, 12, 7), body_col])
-			for l in _hero_legs(4):
-				parts.append([l, leg_col])
-		3:
-			for r in BODY + HEAD:
-				parts.append([Rect2(r.position + Vector2(bx, 0), r.size), body_col])
-			for l in _hero_legs(4):
-				parts.append([l, leg_col])
-	# 검 든 쪽: 어깨가 솟고 팔이 주먹까지 내려온다
-	if hold:
-		parts.append([Rect2(facing * 5.0 - 2.0 + bx, -4, 4, 3), body_col])
-		var a := facing * 5.0 + bx
-		var b := facing * 7.0
-		parts.append([Rect2(minf(a, b) - 1.0, -2, absf(b - a) + 2.0, 4), body_col])
-	if look == 2:
-		_draw_cape()
-		if invuln > 0.0:
-			# 피격: 깜빡이는 대신 글리치 (청록·분홍으로 어긋난 잔상)
-			for p in parts:
-				draw_rect(Rect2(p[0].position + Vector2(-3, 0), p[0].size).grow(1.0), Color(CYAN, 0.7))
-				draw_rect(Rect2(p[0].position + Vector2(3, 0), p[0].size).grow(1.0), Color(Game.PINK, 0.7))
+	for r in _torso():
+		parts.append([r, suit])
+	for r in _legs():
+		parts.append([r, pants])
 	for p in parts:
-		draw_rect(p[0].grow(2.0), HERO_RIM)
+		draw_rect(p[0].grow(2.0), rim)
 	for p in parts:
-		draw_rect(p[0].grow(1.0), HERO_DARK)
-	var slice := 2.0 if look == 2 and invuln > 0.0 and int(invuln * 30.0) % 2 == 0 else 0.0
+		draw_rect(p[0].grow(1.0), OUTLINE)
 	for p in parts:
-		var r: Rect2 = p[0]
-		if slice != 0.0 and r.position.y < 2.0 and r.end.y > -2.0:
-			r.position.x += slice
-		draw_rect(r, p[1])
-	match look:
-		1:
-			_head_marquee(bx, ex)
-		2:
-			_head_x(bx)
-		3:
-			draw_rect(Rect2(-3 + ex + bx, -9, 1, 2), HERO_DARK)
-			draw_rect(Rect2(2 + ex + bx, -9, 1, 2), HERO_DARK)
-			_hard_hat(bx)
+		draw_rect(p[0], p[1])
+	_draw_head(dead, rim)
 	draw_set_transform(Vector2.ZERO)
+	_draw_blade()
 
 
-## 시스템 청소부: 머리가 선택 박스 (점선이 돌고, 모서리에 손잡이). 눈만 청록
-func _head_marquee(bx: float, ex: float) -> void:
-	var r := Rect2(-4 + bx, -14, 9, 9)
-	draw_rect(r.grow(2.0), HERO_RIM)
-	draw_rect(r.grow(1.0), HERO_DARK)
-	draw_rect(r, Color(0.1, 0.12, 0.22))
-	var t := int(Game.now * 10.0)
-	var i := 0
+## 선택 박스 머리: 점선이 돌고(개미 행렬) 네 모서리에 손잡이. 죽으면 점선이 멈추고 눈이 ×
+func _draw_head(dead: bool, rim: Color) -> void:
+	var r := _head_rect()
+	var bx := _lean()
+	var ex := 1.0 if facing > 0.0 else -1.0
+	var dash := Game.TEXT if not dead else Color(0.5, 0.48, 0.56)
+	draw_rect(r.grow(2.0), rim)
+	draw_rect(r.grow(1.0), OUTLINE)
+	draw_rect(r, SCREEN)
+	var t := 0 if dead else int(Game.now * 10.0)
 	var w := int(r.size.x)
 	var h := int(r.size.y)
 	for x in w:
 		for y in [0, h - 1]:
-			draw_rect(Rect2(r.position + Vector2(x, y), Vector2.ONE), Game.TEXT if ((x + y + t) / 2) % 2 == 0 else HERO_DARK)
+			draw_rect(Rect2(r.position + Vector2(x, y), Vector2.ONE), dash if ((x + y + t) / 2) % 2 == 0 else OUTLINE)
 	for y in range(1, h - 1):
 		for x in [0, w - 1]:
-			draw_rect(Rect2(r.position + Vector2(x, y), Vector2.ONE), Game.TEXT if ((x + y + t) / 2) % 2 == 0 else HERO_DARK)
+			draw_rect(Rect2(r.position + Vector2(x, y), Vector2.ONE), dash if ((x + y + t) / 2) % 2 == 0 else OUTLINE)
 	for c in [r.position, Vector2(r.end.x - 1.0, r.position.y), Vector2(r.position.x, r.end.y - 1.0), r.end - Vector2.ONE]:
-		draw_rect(Rect2(c - Vector2(1, 1), Vector2(3, 3)), HERO_DARK)
-		draw_rect(Rect2(c, Vector2.ONE), Game.TEXT)
-	draw_rect(Rect2(-2 + ex + bx, -11, 1, 2), CYAN)
-	draw_rect(Rect2(1 + ex + bx, -11, 1, 2), CYAN)
-
-
-## 불량 프로세스: 얼굴이 × 버튼
-func _head_x(bx: float) -> void:
-	var r := Rect2(-4 + bx, -14, 9, 9)
-	draw_rect(r.grow(2.0), HERO_RIM)
-	draw_rect(r.grow(1.0), HERO_DARK)
-	draw_rect(r, Game.LINE)
-	for c in [r.position, Vector2(r.end.x - 1.0, r.position.y), Vector2(r.position.x, r.end.y - 1.0), r.end - Vector2.ONE]:
-		draw_rect(Rect2(c, Vector2.ONE), HERO_DARK)
-	for d in 5:
-		draw_rect(Rect2(r.position + Vector2(2 + d, 2 + d), Vector2.ONE), HERO_DARK)
-		draw_rect(Rect2(r.position + Vector2(6 - d, 2 + d), Vector2.ONE), HERO_DARK)
-
-
-## 불량 프로세스: 등 뒤로 0과 1 찌꺼기가 흘러내리는 망토
-func _draw_cape() -> void:
-	var back := -facing
-	var flap := sin(Game.now * 5.0) * 0.8 + clampf(absf(velocity.x) / SPEED, 0.0, 1.0) * 3.0
-	var rows := []
-	for row in 13:
-		var y := -3.0 + row
-		var w := roundf(3.0 + row * 0.5 + flap * row / 12.0)
-		if row >= 11 and (row + int(Game.now * 6.0)) % 2 == 0:
-			w -= 2.0   # 끝자락이 너덜너덜
-		var x0 := back * 4.0
-		var x1 := back * (6.0 + w)
-		rows.append(Rect2(minf(x0, x1), y, absf(x1 - x0), 1))
-	for r in rows:
-		draw_rect(r.grow(2.0), HERO_RIM)
-	for r in rows:
-		draw_rect(r.grow(1.0), HERO_DARK)
-	for r in rows:
-		draw_rect(r, Color(0.2, 0.16, 0.28))
-	# 흘러내리는 0과 1 (연두 하나만 포인트)
-	var scroll := int(Game.now * 7.0)
-	for k in 3:
-		var gy := -1.0 + float((scroll + k * 4) % 9)
-		var gx := back * (8.0 + k * 2.0)
-		if (k + scroll / 10) % 2 == 0:
-			draw_rect(Rect2(gx, gy, 1, 3), LIME)                      # 1
-		else:
-			draw_rect(Rect2(gx - 1.0, gy, 3, 3), LIME)                 # 0
-			draw_rect(Rect2(gx, gy + 1.0, 1, 1), Color(0.2, 0.16, 0.28))
-
-
-## 현장 인부: 노란 안전모 하나만 포인트
-func _hard_hat(bx: float) -> void:
-	var hat := [Rect2(-3 + bx, -15, 6, 1), Rect2(-4 + bx, -14, 8, 2), Rect2(-5 + bx + facing, -12, 10, 1)]
-	for r in hat:
-		draw_rect(r.grow(2.0), HERO_RIM)
-	for r in hat:
-		draw_rect(r.grow(1.0), HERO_DARK)
-	for r in hat:
-		draw_rect(r, HARDHAT)
-	draw_rect(Rect2(-2 + bx, -14, 2, 1), Color(1, 1, 0.8))
+		draw_rect(Rect2(c - Vector2(1, 1), Vector2(3, 3)), OUTLINE)
+		draw_rect(Rect2(c, Vector2.ONE), dash)
+	# 눈 (보는 쪽으로 한 칸)
+	if dead:
+		for e in [-2.0, 1.0]:
+			var x: float = e + ex + bx
+			var c := Color(0.45, 0.5, 0.55)
+			draw_rect(Rect2(x - 1.0, -12, 1, 1), c)
+			draw_rect(Rect2(x + 1.0, -12, 1, 1), c)
+			draw_rect(Rect2(x, -11, 1, 1), c)
+			draw_rect(Rect2(x - 1.0, -10, 1, 1), c)
+			draw_rect(Rect2(x + 1.0, -10, 1, 1), c)
+	else:
+		draw_rect(Rect2(-2 + ex + bx, -11, 1, 2), EYE)
+		draw_rect(Rect2(1 + ex + bx, -11, 1, 2), EYE)
