@@ -58,7 +58,6 @@ const CRUSH_DMG := 15           # 광고 팝업이 박살 나거나 휴지통에
 const CRUSH_SPEED := 240.0      # 이보다 세게 찍어야 팝업이 박살 난다
 const GIFT_HEAL := 12           # 광고창 "받기 ▶"가 진짜 선물일 때
 const BLOCKER_DMG := 40         # 화면 끝에 낀 "광고 차단기.exe"를 뽑아내면
-const STRIP_LIFE := 8.0         # 박살 난 팝업에서 떨어진 분홍 띠 조각이 남아 있는 시간
 const BLADE_TIME := 3.0         # 그 조각을 사람한테 갖다 대면 이 시간 동안 검으로 쥔다
 const BLADE_DMG := 10           # 조각 검으로 광고창을 베면
 const BLADE_BIG := 30           # 내려찍고 바닥에 박혀 있는 광고창을 베면

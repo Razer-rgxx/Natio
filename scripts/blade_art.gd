@@ -13,20 +13,35 @@ const PL := Color(1.0, 0.72, 0.86)
 const PD := Color(0.66, 0.27, 0.46)
 const GRIP := Vector2(3, 6)                 # 쥐는 점 (그림 안 좌표)
 
-static var _tex: ImageTexture
+const CHIP := 5.0                           # 한 번 쓰고 떨어진 조각은 칼끝이 이만큼 이가 빠져 있다
+
+static var _tex := {}
 
 
-static func tex() -> ImageTexture:
-	if _tex == null:
+## chipped = 한 번 쓰고 떨어진 조각 (칼끝 이빠짐, 금 하나 더)
+static func tex(chipped := false) -> ImageTexture:
+	if not _tex.has(chipped):
 		var img := _paint()
+		if chipped:
+			_chip(img)
 		_outline(img)
-		_tex = ImageTexture.create_from_image(img)
-	return _tex
+		_tex[chipped] = ImageTexture.create_from_image(img)
+	return _tex[chipped]
 
 
 ## 쥐는 점에서 칼끝까지
-static func reach() -> float:
-	return tex().get_width() - GRIP.x - 2.0
+static func reach(chipped := false) -> float:
+	return tex().get_width() - GRIP.x - 2.0 - (CHIP if chipped else 0.0)
+
+
+static func _chip(img: Image) -> void:
+	var ends := [36, 35, 37, 34, 33]   # 날 줄마다 새로 끝나는 칸 (들쭉날쭉)
+	for i in 5:
+		for x in range(ends[i] + 1, img.get_width()):
+			img.set_pixel(x, 4 + i, Color(0, 0, 0, 0))
+	img.set_pixel(27, 5, PD)
+	img.set_pixel(28, 6, PD)
+	img.set_pixel(28, 7, PD)
 
 
 static func _paint() -> Image:
