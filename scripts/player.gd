@@ -20,8 +20,7 @@ const DASH_SPEED := 380.0
 const DASH_TIME := 0.14
 const INVULN := 0.5
 # 팝업 조각 검
-const BLADE_LEN := 40.0       # 그림 길이 (띠 조각 길이와 비슷하게)
-const BLADE_REACH := 54.0     # 베는 거리 (몸 한가운데부터)
+const BLADE_REACH := 50.0     # 베는 거리 (몸 한가운데부터). 그려지는 칼끝·잔상 바깥선과 맞춘다
 const BLADE_ARC := 1.2        # 부채꼴 반각 (라디안, 약 70도)
 const SWING_TIME := 0.12
 const SWING_CD := 0.22
@@ -224,8 +223,9 @@ func has_blade() -> bool:
 	return blade_t > 0.0
 
 
+## 주먹 자리: 몸 앞쪽 가장자리
 func _hand_pos() -> Vector2:
-	return global_position + Vector2(facing * 5.0, 1.0)
+	return global_position + Vector2(facing * 7.0, 2.0)
 
 
 func _update_blade(delta: float) -> void:
@@ -320,6 +320,8 @@ func _slash(c: Vector2, ang: float) -> void:
 				hits += 1
 		elif o is PopupAd:
 			if not o.crushed and not o.held and _any_inside(o, pts):
+				if Game.fx:
+					Game.fx.cut(o.global_position, _cut_angle(c, o.global_position), 60.0)
 				o.crush("반토막", false)
 				hits += 1
 	var b = Game.boss
@@ -332,6 +334,7 @@ func _slash(c: Vector2, ang: float) -> void:
 				b.take_hit(Game.BLADE_BIG if big else Game.BLADE_DMG, p, 20.0 if big else 5.0)
 				if Game.fx:
 					Game.fx.burst(p, Game.LINE if big else Game.PINK, 10 if big else 5, 180.0)
+					Game.fx.cut(p, _cut_angle(c, p), 44.0 if big else 28.0)
 				hits += 1
 				break
 	if hits > 0:
@@ -340,6 +343,11 @@ func _slash(c: Vector2, ang: float) -> void:
 		Game.hitstop(0.035, 0.05)
 		if Game.fx:
 			Game.fx.shake(2.5, dir)
+
+
+## 칼이 그 점을 지나가는 방향 (벤 자리 선 방향)
+func _cut_angle(c: Vector2, p: Vector2) -> float:
+	return (p - c).angle() + swing_side * PI * 0.5
 
 
 func _any_inside(o: UiBody, pts: PackedVector2Array) -> bool:
@@ -362,55 +370,71 @@ func _deflect(o: Bullet, dir: Vector2) -> void:
 	Sfx.play("block", -2.0, 1.4)
 	if Game.fx:
 		Game.fx.burst(o.global_position, Game.ACCENT, 6, 110.0)
+		Game.fx.cut(o.global_position, _cut_angle(global_position, o.global_position), 16.0)
 
 
 static func _ease_out(k: float) -> float:
 	return k * (2.0 - k)
 
 
-## 손에 쥔 검과 휘두른 자국. 안 휘두를 땐 다음에 벨 쪽 반대편에 치켜들고 있다 (커서를 따라 겨눈다)
+## 손에 쥔 검과 휘두른 자리. 쉴 때는 몸 앞에서 위로 비스듬히 세워 든다
 func _draw_blade() -> void:
 	if blade_t <= 0.0 and swing_t < 0.0:
 		return
-	var hand := Vector2(facing * 5.0, 1.0)
+	var hand := Vector2(facing * 7.0, 2.0)
+	var rest := -1.0 if facing > 0.0 else PI + 1.0
+	var a0 := swing_ang - swing_side * BLADE_ARC
 	var a_end := swing_ang + swing_side * BLADE_ARC
-	var ang := a_end
+	var ang := rest
 	if swing_t >= 0.0:
 		var k := _ease_out(clampf(swing_t / SWING_TIME, 0.0, 1.0))
-		var a0 := swing_ang - swing_side * BLADE_ARC
 		ang = lerpf(a0, a_end, k)
-		var fade := 1.0 - clampf((swing_t - SWING_TIME) / TRAIL_FADE, 0.0, 1.0)
-		var inner := PackedVector2Array()
-		var outer := PackedVector2Array()
-		var steps := 10
-		# 초승달 모양: 지나간 쪽 끝은 가늘고, 칼끝이 있는 쪽이 두껍다
-		for i in steps + 1:
-			var t := float(i) / steps
-			var a := lerpf(a0, ang, t)
-			inner.append(hand + Vector2.from_angle(a) * lerpf(BLADE_REACH - 4.0, 16.0, t))
-			outer.append(hand + Vector2.from_angle(a) * (BLADE_REACH - 1.0))
-		var poly := outer.duplicate()
-		for i in range(inner.size() - 1, -1, -1):
-			poly.append(inner[i])
-		if absf(ang - a0) > 0.05:
-			draw_colored_polygon(poly, Color(Game.PINK, 0.32 * fade))
-			draw_polyline(outer, Color(Game.TEXT, 0.85 * fade), 2.0)
-	elif is_instance_valid(Game.hand):
-		var m: Vector2 = Game.hand.mouse - global_position
-		ang = (m.angle() if m.length() > 2.0 else (0.0 if facing > 0.0 else PI)) + swing_side * BLADE_ARC
+		var tail := a0
+		if swing_t > SWING_TIME:
+			tail = lerpf(a0, a_end, clampf((swing_t - SWING_TIME) / TRAIL_FADE, 0.0, 1.0))
+		elif absf(ang - a0) > 1.8:
+			tail = ang - swing_side * 1.8
+		_draw_smear(hand, tail, ang)
+		if swing_t > SWING_TIME:
+			ang = lerp_angle(a_end, rest, clampf((swing_t - SWING_TIME) / TRAIL_FADE, 0.0, 1.0))
 	if blade_t <= 0.0:
 		return
 	if blade_t < 0.8 and int(blade_t * 12.0) % 2 == 0:
 		return
-	draw_set_transform(hand, ang)
-	var body := Rect2(2, -3, BLADE_LEN, 7)
-	draw_rect(Rect2(body.position + Vector2(2, 2).rotated(-ang), body.size), Px.SHADOW)
-	draw_rect(body, Game.PINK)
-	draw_rect(Rect2(body.position, Vector2(body.size.x, 1)), Game.PINK.lightened(0.35))
-	draw_rect(Rect2(body.end.x - 2.0, body.position.y + 2.0, 2, 3), Px.SHADOW)   # 부러진 끝
-	draw_rect(Rect2(-3, -3, 6, 7), Color(0.08, 0.07, 0.12))                     # 주먹
-	draw_rect(Rect2(-2, -2, 4, 5), Color(0.78, 0.78, 0.84))
+	# 왼쪽을 겨누면 위아래를 뒤집어서 밝은 날등이 늘 위로
+	var flip := 1.0 if cos(ang) >= 0.0 else -1.0
+	draw_set_transform(hand, ang, Vector2(1.0, flip))
+	draw_texture(BladeArt.tex(), -BladeArt.GRIP)
 	draw_set_transform(Vector2.ZERO)
+	# 주먹: 몸과 같은 색·테두리
+	var fist := Rect2(hand - Vector2(1, 1), Vector2(3, 3))
+	draw_rect(fist.grow(2.0), Color(0.65, 0.7, 1.0, 0.55))
+	draw_rect(fist.grow(1.0), Color(0.08, 0.07, 0.12))
+	draw_rect(fist, Color(0.78, 0.78, 0.84))
+
+
+## 휘두른 자리: 칼끝 쪽이 두껍고 꼬리로 갈수록 가는 초승달. 반투명 없이 세 겹 단색
+func _draw_smear(hand: Vector2, tail: float, head: float) -> void:
+	if absf(head - tail) < 0.06:
+		return
+	var r_out := BladeArt.reach() + 3.0
+	var layers := [[1.0, BladeArt.PD], [0.62, BladeArt.P], [0.3, BladeArt.W]]
+	for layer in layers:
+		var outer := PackedVector2Array()
+		var inner := PackedVector2Array()
+		var n := 12
+		for i in n + 1:
+			var u := float(i) / n
+			var a := lerpf(tail, head, u)
+			var th: float = lerpf(1.0, 13.0, u * u) * layer[0]
+			if layer[0] < 0.5 and u < 0.25:
+				th = 0.0
+			outer.append(hand + Vector2.from_angle(a) * r_out)
+			inner.append(hand + Vector2.from_angle(a) * (r_out - maxf(th, 0.6)))
+		var poly := outer.duplicate()
+		for i in range(inner.size() - 1, -1, -1):
+			poly.append(inner[i])
+		draw_colored_polygon(poly, layer[1])
 
 
 # --- 그리기: 기본 프로필 사진 사람 ---

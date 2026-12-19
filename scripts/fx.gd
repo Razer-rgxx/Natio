@@ -5,6 +5,7 @@ const MAX_PARTS := 500
 
 var parts: Array = []   # [위치, 속도, 색, 남은 시간, 크기]
 var texts: Array = []   # [위치, 글자, 색, 남은 시간, 크게?]
+var cuts: Array = []    # 벤 자리 선 [위치, 각도, 남은 시간, 길이]
 var shake_amt := 0.0
 var shake_dir := Vector2.DOWN
 var shake_t := 0.0
@@ -61,6 +62,16 @@ func float_text(pos: Vector2, s: String, col: Color, big := false) -> void:
 		texts.pop_front()
 
 
+## 벤 자리: 칼이 지나간 방향으로 짧은 흰 선이 번쩍했다가 가늘어진다
+func cut(pos: Vector2, ang: float, length := 26.0) -> void:
+	cuts.append([pos, ang, CUT_TIME, length])
+	if cuts.size() > 12:
+		cuts.pop_front()
+
+
+const CUT_TIME := 0.12
+
+
 ## 화면 흔들림. 좌우로 덜덜이 아니라 한 방향(기본은 위아래)으로 쿵 하고 빨리 잦아든다
 func shake(a: float, dir := Vector2.ZERO) -> void:
 	if a >= shake_amt * 0.7:
@@ -92,6 +103,9 @@ func _process(delta: float) -> void:
 		t[0].y -= 22.0 * delta
 		t[3] -= delta
 	texts = texts.filter(func(t): return t[3] > 0.0)
+	for c in cuts:
+		c[2] -= delta
+	cuts = cuts.filter(func(c): return c[2] > 0.0)
 	shake_t += delta
 	shake_amt = maxf(0.0, shake_amt * exp(-delta * 9.0) - delta * 3.0)
 	Game.floor_bump = maxf(0.0, Game.floor_bump - delta * 18.0)
@@ -107,6 +121,11 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	for c in cuts:
+		var k: float = c[2] / CUT_TIME
+		var d: Vector2 = Vector2.from_angle(c[1]) * float(c[3]) * (0.6 + 0.4 * k) * 0.5
+		draw_line(c[0] - d, c[0] + d, Game.PINK, 4.0 if k > 0.5 else 2.0)
+		draw_line(c[0] - d * 0.9, c[0] + d * 0.9, Game.TEXT, 2.0 if k > 0.5 else 1.0)
 	for p in parts:
 		var c: Color = p[2]
 		var fade := 0.6 if p.size() > 5 else 0.2
