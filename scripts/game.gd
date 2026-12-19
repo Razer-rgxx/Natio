@@ -79,6 +79,9 @@ const DASH_CD := 1.4            # 대시 쿨타임 = 쿨타임 막대(발판)가
 const REVIVE_HP := 1
 const OVER_SPEEDUP := 1.35      # 살아날 때마다 OVER가 이만큼 빨리 떨어진다
 const DYING_MAX := 9.0          # OVER가 어딘가 걸려서 안 떨어져도 이 시간이 지나면 끝
+const COMBO_TIME := 1.6         # 창을 이 시간 안에 또 부수면 연속
+const COMBO_BONUS := [3, 5, 8]  # 이만큼 연속이면 보너스 부품
+const UNDO_BACK := 5.0          # 실행 취소: 이만큼 전 체력으로
 const TITLE := "999번째 방문자"
 const SAVE_PATH := "user://save.cfg"
 
@@ -101,6 +104,15 @@ var skip_hints := false         # 자동 테스트용
 var new_best := false
 var dex := {}                 # 찾은 앱 id → true (판을 넘어 저장된다)
 var found_now: Array = []     # 이번 판에 처음 찾은 앱
+var admin_t := 0.0              # 관리자 권한: 광고창 X가 안 도망가고, 창 X가 다 진짜
+var charge_t := 0.0             # 과충전: 빨라지고 대시 쿨타임이 없다
+var copy_t := 0.0               # 복사 붙여넣기: 이 시간 안에 던지면 복사본이 같이 날아간다
+var copy_n := 0
+var grav_k := 1.0               # 무중력 때 사람 중력 배율
+var combo := 0                  # 창 연속 박살
+var combo_at := -10.0
+var hp_hist: Array = []         # [시각, 체력] (실행 취소용)
+var hist_cd := 0.0
 var floor_y := FLOOR_Y          # 지금 바닥(작업 표시줄 윗면) 높이. 업데이트 중엔 올라온다
 var floor_bump := 0.0           # 무거운 게 떨어져 작업 표시줄이 눌린 정도 (그림만)
 
@@ -121,6 +133,7 @@ var fx: Node
 var volume_slider: Node
 var enrage_timer: Node
 var builder: Node
+var events: Node
 
 var _hitstop_left := 0.0      # 남은 히트스톱 (느려지기 전 시간 기준)
 
@@ -148,10 +161,20 @@ func reset() -> void:
 	won = false
 	new_best = false
 	found_now = []
+	admin_t = 0.0
+	charge_t = 0.0
+	copy_t = 0.0
+	copy_n = 0
+	grav_k = 1.0
+	combo = 0
+	combo_at = -10.0
+	hp_hist = []
+	hist_cd = 0.0
 	stats = {
 		"dealt": 0, "caught": 0, "hits": 0, "blocks": 0, "ripped": 0, "reattached": 0,
 		"closes": 0, "tears": 0, "taken": 0, "kicks": 0, "crushed": 0, "trashed": 0, "gifts": 0,
 		"blades": 0, "slashes": 0, "deflects": 0, "slotted": 0, "builds": 0, "fails": 0,
+		"runs": 0, "best_combo": 0, "events": 0,
 	}
 
 
@@ -175,6 +198,15 @@ func _process(delta: float) -> void:
 	now += delta
 	if state == State.PLAYING:
 		play_time += delta
+		admin_t = maxf(0.0, admin_t - delta)
+		charge_t = maxf(0.0, charge_t - delta)
+		copy_t = maxf(0.0, copy_t - delta)
+		hist_cd -= delta
+		if hist_cd <= 0.0:
+			hist_cd = 0.25
+			hp_hist.append([now, hp])
+			while hp_hist.size() > 40:
+				hp_hist.pop_front()
 	elif state == State.DYING:
 		dying_time += delta
 		if dying_time > DYING_MAX / pow(OVER_SPEEDUP, revives) and not over_lost:
@@ -229,6 +261,36 @@ func chop_hp(n: int) -> void:
 func heal(n: int) -> void:
 	hp = mini(HP_MAX, hp + n)
 	hp_changed.emit()
+
+
+## UNDO_BACK초 전 체력 (기록이 없으면 지금 체력)
+func hp_back() -> int:
+	var best := hp
+	for h in hp_hist:
+		if now - float(h[0]) >= UNDO_BACK - 0.01:
+			best = int(h[1])
+	if hp_hist.size() > 0 and now - float(hp_hist[0][0]) < UNDO_BACK:
+		best = int(hp_hist[0][1])
+	return best
+
+
+## 창을 부쉈다: 잇달아 부수면 연속, 3·5·8연속이면 보너스 부품
+func add_combo(pos: Vector2) -> void:
+	if now - combo_at > COMBO_TIME:
+		combo = 0
+	combo += 1
+	combo_at = now
+	stats.best_combo = maxi(stats.best_combo, combo)
+	if combo < 2:
+		return
+	if fx:
+		fx.float_text(pos + Vector2(0, -40), "%d연속!" % combo, RED if combo >= 4 else ACCENT, combo >= 3)
+	Sfx.play("blip", -2.0, minf(1.0 + combo * 0.12, 2.0))
+	if COMBO_BONUS.has(combo) and main:
+		var p := Part.make(Part.random_common() if combo < 8 else Part.RARE.pick_random(), pos + Vector2(0, -10), Vector2(randf_range(-80.0, 80.0), -280.0))
+		main.spawn.call_deferred(p)
+		if fx:
+			fx.float_text(pos + Vector2(0, -58), "보너스 부품", TEXT)
 
 
 func _start_dying() -> void:

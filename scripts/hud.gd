@@ -9,6 +9,7 @@ const KEYS := [
 	["W  Space", "점프"],
 	["Shift", "대시 (숫자·글자 걷어차기)"],
 	["좌클릭", "잡기, 놓으면 던지기"],
+	["더블클릭", "앱 실행 (실행형 앱)"],
 	["우클릭", "글자 뜯기, 든 것 돌리기"],
 	["Esc", "일시정지 창"],
 	["Enter", "시작"],
@@ -167,7 +168,7 @@ func _fill_result() -> void:
 		["뜯은 글자", "%d개" % s.ripped],
 		["다시 붙인 체력", str(s.reattached)],
 		["X 눌러서 닫음", "%d번" % s.closes],
-		["부순 창", "%d개" % s.crushed],
+		["부순 창", "%d개 (최고 %d연속)" % [s.crushed, s.best_combo]],
 		["만든 앱", "%d개" % s.builds],
 		["OVER 부수고 부활", "%d번" % Game.revives],
 	]

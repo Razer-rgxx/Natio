@@ -439,7 +439,7 @@ func _scan_hits() -> void:
 			continue
 		if b is Bullet:
 			if b.reflected:
-				take_hit(Bullet.REFLECT_DMG, b.global_position, 4.0)
+				take_hit(b.reflect_dmg, b.global_position, 4.0)
 				b.pop()
 			continue
 		if b is BossPiece:
@@ -481,6 +481,23 @@ func take_hit(v: int, at: Vector2, stagger: float) -> void:
 		if stun >= Game.STUN_MAX:
 			_stun()
 	_check_phase()
+
+
+## 체력이 도로 찬다 (레지스트리 편집기가 값을 고침)
+func heal(n: int) -> void:
+	if not is_open():
+		return
+	Game.boss_hp = mini(Game.BOSS_HP, Game.boss_hp + n)
+	Sfx.play("ready", -4.0, 0.7)
+	if Game.fx:
+		Game.fx.float_text(global_position + Vector2(0, -SIZE.y * 0.5 - 10.0), "+%d" % n, Game.GREEN, true)
+
+
+## 플래시·블루스크린: 바로 (응답 없음)
+func force_stun() -> void:
+	if not is_open() or state == STUN:
+		return
+	_stun()
 
 
 func _check_phase() -> void:
@@ -574,6 +591,8 @@ func _update_x(delta: float) -> void:
 	x_area.position = X_SLOTS[x_slot]
 	if state == STUN or not is_open() or not Game.hand or Game.state != Game.State.PLAYING:
 		return
+	if Game.admin_t > 0.0:
+		return   # 관리자 권한: X가 못 도망간다
 	var m: Vector2 = Game.hand.mouse
 	if m.distance_to(_x_rect_global().get_center()) < 30.0 and x_flee_cd <= 0.0:
 		# 마우스에서 가장 먼 자리로
@@ -760,6 +779,10 @@ func _draw() -> void:
 				Px.text_center(self, btn.get_center(), "받기 ▶", 10, Game.BG, Game.font_small)
 	# X 버튼
 	var xr := _x_rect_local()
+	if Game.admin_t > 0.0:
+		# 관리자 권한: X에 자물쇠 테두리
+		Px.notched(self, xr.grow(2.0), 1.0, Game.ACCENT if int(Game.now * 6.0) % 2 == 0 else Game.TEXT)
+		Px.text_outline(self, xr.position + Vector2(-8, -13), "관리자", 10, Game.ACCENT, Game.font_small, Vector2(1, 1))
 	Px.notched(self, xr, 1.0, Game.ACCENT if stunned else (Game.RED if warn else Game.LINE))
 	Px.text_center(self, xr.get_center() + Vector2(0, -1), "×", 10, Game.BG, Game.font_small)
 	if not stunned and stun > 0.0:

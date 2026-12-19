@@ -3,6 +3,7 @@ extends Node2D
 ## 처음 한 번만 뜨는 조작 표시. 글로 설명하지 않고 마우스·키 그림만 그 물건 옆에 띄운다.
 ## 그 동작을 한 번 하면 다시는 안 뜬다 (저장됨).
 ##   kind = "lmb" / "rmb"  : 마우스 버튼 그림
+##          "lmb2"         : 왼쪽 버튼이 톡톡 두 번 (더블클릭)
 ##          "aim"          : 들고 있는 것에서 광고창까지 점선 (던질 방향)
 ##          그 밖          : 키캡 (빈칸으로 나눔, 예 "A D")
 
@@ -39,6 +40,11 @@ func _draw() -> void:
 	match kind:
 		"lmb", "rmb":
 			Px.mouse_icon(self, offset + bob, kind, on)
+		"lmb2":
+			var k := fmod(t, 0.9)
+			var tap := k < 0.1 or (k > 0.2 and k < 0.3)
+			Px.mouse_icon(self, offset + bob + Vector2(-5, 0), "lmb", tap)
+			Px.text_outline(self, offset + bob + Vector2(1, -6), "×2", 10, Game.ACCENT if tap else Game.LINE, Game.font_small, Vector2(1, 1))
 		"aim":
 			if is_instance_valid(Game.boss) and Game.boss.is_open():
 				var to: Vector2 = Game.boss.global_position - global_position

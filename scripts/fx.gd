@@ -7,6 +7,11 @@ var parts: Array = []   # [위치, 속도, 색, 남은 시간, 크기]
 var texts: Array = []   # [위치, 글자, 색, 남은 시간, 크게?]
 var cuts: Array = []    # 벤 자리 선 [위치, 각도, 남은 시간, 길이]
 var rings: Array = []   # 퍼지는 고리 [위치, 최대 반지름, 색, 지난 시간]
+var shard_list: Array = []  # 깨진 창 조각 [위치, 속도, 크기, 각도, 회전 속도, 제목색, 남은 시간, 제목줄 조각?]
+var zaps: Array = []    # 번개 [점들, 색, 남은 시간]
+var flash_col := Color(1, 1, 1, 0)
+var flash_t := 0.0
+var flash_max := 0.0
 var shake_amt := 0.0
 var shake_dir := Vector2.DOWN
 var shake_t := 0.0
@@ -81,6 +86,39 @@ func ring(pos: Vector2, radius: float, col: Color) -> void:
 		rings.pop_front()
 
 
+## 창이 깨질 때: 창이 네 조각(위 둘은 제목줄 색)으로 쪼개져 빙글빙글 날아가 바닥에 튄다
+func shards(pos: Vector2, sz: Vector2, rot: float, title_col: Color) -> void:
+	for i in 2:
+		for j in 2:
+			var off := Vector2((i - 0.5) * sz.x * 0.5, (j - 0.5) * sz.y * 0.5)
+			var piece := Vector2(sz.x * 0.5, sz.y * 0.5) * randf_range(0.75, 0.95)
+			var v := off.normalized() * randf_range(110.0, 220.0) + Vector2(randf_range(-30.0, 30.0), -170.0)
+			shard_list.append([pos + off.rotated(rot), v, piece.round(), rot, randf_range(-9.0, 9.0), title_col, randf_range(1.1, 1.5), j == 0])
+	while shard_list.size() > 28:
+		shard_list.pop_front()
+
+
+## 화면 전체가 잠깐 번쩍
+func flash(col: Color, sec := 0.2) -> void:
+	flash_col = col
+	flash_t = sec
+	flash_max = sec
+
+
+## 두 점 사이 번개 (지그재그)
+func zap(a: Vector2, b: Vector2, col := Game.BLUE, sec := 0.15) -> void:
+	var pts := PackedVector2Array()
+	var n := maxi(3, int(a.distance_to(b) / 14.0))
+	var side := (b - a).orthogonal().normalized()
+	for i in n + 1:
+		var k := float(i) / n
+		var j := 0.0 if i == 0 or i == n else randf_range(-6.0, 6.0)
+		pts.append((a.lerp(b, k) + side * j).round())
+	zaps.append([pts, col, sec])
+	if zaps.size() > 16:
+		zaps.pop_front()
+
+
 ## 화면 흔들림. 좌우로 덜덜이 아니라 한 방향(기본은 위아래)으로 쿵 하고 빨리 잦아든다
 func shake(a: float, dir := Vector2.ZERO) -> void:
 	if a >= shake_amt * 0.7:
@@ -118,6 +156,22 @@ func _process(delta: float) -> void:
 	for r in rings:
 		r[3] += delta
 	rings = rings.filter(func(r): return r[3] < RING_TIME)
+	for sh in shard_list:
+		sh[1].y += 760.0 * delta
+		sh[0] += sh[1] * delta
+		sh[3] += sh[4] * delta
+		var bottom: float = Game.floor_y - minf(sh[2].x, sh[2].y) * 0.4
+		if sh[0].y > bottom and sh[1].y > 0.0:
+			sh[0].y = bottom
+			sh[1].y *= -0.35
+			sh[1].x *= 0.6
+			sh[4] *= 0.5
+		sh[6] -= delta
+	shard_list = shard_list.filter(func(sh): return sh[6] > 0.0)
+	for z in zaps:
+		z[2] -= delta
+	zaps = zaps.filter(func(z): return z[2] > 0.0)
+	flash_t = maxf(0.0, flash_t - delta)
 	shake_t += delta
 	shake_amt = maxf(0.0, shake_amt * exp(-delta * 9.0) - delta * 3.0)
 	Game.floor_bump = maxf(0.0, Game.floor_bump - delta * 18.0)
@@ -133,6 +187,24 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	for sh in shard_list:
+		var a: float = clampf(sh[6] / 0.35, 0.0, 1.0)
+		var half: Vector2 = sh[2] * 0.5
+		draw_set_transform(sh[0].round(), sh[3], Vector2.ONE)
+		var r := Rect2(-half, sh[2])
+		draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.5 * a))
+		draw_rect(r, Color(Game.LINE, a))
+		draw_rect(r.grow(-1.0), Color(0.12, 0.09, 0.18, a))
+		if sh[7]:
+			draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(r.size.x - 2.0, minf(6.0, r.size.y - 2.0))), Color(sh[5], a))
+		# 깨진 자리 금
+		draw_rect(Rect2(Vector2(-1, -half.y * 0.6), Vector2(1, half.y * 0.8)), Color(Game.TEXT, 0.4 * a))
+	draw_set_transform(Vector2.ZERO)
+	for z in zaps:
+		var pts: PackedVector2Array = z[0]
+		var col: Color = z[1]
+		draw_polyline(pts, Color(col, 0.6), 4.0)
+		draw_polyline(pts, Game.TEXT, 1.0)
 	for r in rings:
 		var k: float = r[3] / RING_TIME
 		var rad: float = r[1] * (0.35 + 0.65 * sqrt(k))
@@ -158,3 +230,6 @@ func _draw() -> void:
 		var s: String = t[1]
 		var sz := Px.text_size(s, size, Game.font_bold)
 		Px.text_outline(self, t[0] - sz * 0.5, s, size, c, Game.font_bold, Vector2(1, 1), Color(0, 0, 0, c.a))
+	if flash_t > 0.0:
+		var k := flash_t / maxf(flash_max, 0.001)
+		draw_rect(Rect2(-40, -40, Game.W + 80, Game.H + 80), Color(flash_col, flash_col.a * 0.0 + 0.55 * k))

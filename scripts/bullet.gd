@@ -3,6 +3,7 @@ extends RigidBody2D
 ## 광고창이 쏘는 알림 ("!"). 몸에 맞으면 빨간 숫자가 튀어나온다.
 ## 체력바·일시정지 창처럼 막을 수 있는 UI에 맞으면 튕겨 나가 노래지고, 그대로 광고창에 맞으면 조금 들어간다.
 ## 다른 UI(팝업, 글자)나 벽에 맞으면 그냥 터진다.
+## 알림 센터의 알림 카드도 이것 (크기와 글자만 다르다). 알림 포탑이 쏘는 건 처음부터 튕긴 총알(노랑).
 
 const SIZE := Vector2(10, 10)
 const REFLECT_DMG := 4
@@ -10,6 +11,9 @@ const REFLECT_DMG := 4
 var dmg := 8
 var reflected := false
 var life := 4.0
+var size := SIZE
+var label := "!"
+var reflect_dmg := REFLECT_DMG   # 튕긴 채로 광고창에 맞으면
 
 
 func _ready() -> void:
@@ -29,10 +33,11 @@ func _ready() -> void:
 	physics_material_override = pm
 	var cs := CollisionShape2D.new()
 	var s := RectangleShape2D.new()
-	s.size = SIZE
+	s.size = size
 	cs.shape = s
 	add_child(cs)
 	z_index = 5
+	add_to_group("bullet")
 	body_entered.connect(_on_hit, CONNECT_DEFERRED)
 
 
@@ -63,8 +68,20 @@ func pop() -> void:
 	queue_free()
 
 
+## 튕겨 낸다: 노래지고 광고창 쪽으로 (방화벽, 백신 ...)
+func bounce_to_boss(speed := 260.0) -> void:
+	if reflected:
+		return
+	reflected = true
+	life = 2.0
+	var b = Game.boss
+	var to: Vector2 = b.global_position if is_instance_valid(b) else Vector2(Game.W * 0.5, 0)
+	linear_velocity = (to - global_position).normalized() * speed
+	queue_redraw()
+
+
 func _draw() -> void:
-	var r := Rect2(-SIZE * 0.5, SIZE)
+	var r := Rect2(-size * 0.5, size)
 	var line := Game.ACCENT if reflected else Game.PINK
 	Px.frame(self, r, line, Game.BG, 1.0, Vector2(1, 1))
-	Px.text_center(self, Vector2(0, 0), "!", 10, line, Game.font_small)
+	Px.text_center(self, Vector2(0, 0), label, 10, line, Game.font_small)

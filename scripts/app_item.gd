@@ -1,54 +1,86 @@
 class_name AppItem
 extends UiBody
-## 부품을 합쳐 만든 앱 (팝업 대검만 ad_strip.gd). 집어서 던져 쓴다. 한 번 쓰면 없어진다.
-##   virus     무한 대기 바이러스: 광고창이나 창에 붙어서 빙글빙글 돌며 계속 깎는다. 창은 잠깐 뒤 응답 없음으로 박살
-##   bomb      스피커 폭탄: 손에서 놓으면 심지가 타고, 세게 부딪히면 바로 쾅. 둘레 창은 박살, 광고창은 크게
-##   zip       압축기: 놓고 나서 멈추면 열려서 둘레 부품과 창을 빨아들인다. 빨려 온 창은 압축돼 부품이 된다
-##   taskkill  작업 끝내기: 광고창에 맞히면 아주 크게, 창에 맞히면 화면에 뜬 창을 전부 끝낸다
-## power = 부품을 하나 더 넣어 강화했으면 1.5
+## 부품을 합쳐 만든 앱 (팝업 대검만 ad_strip.gd). 종류마다 scripts/apps/<id>.gd가 이 스크립트를 상속한다.
+## 쓰는 법은 셋:
+##   THROW  던져서 맞힌다 (광고창, 창)
+##   PLACE  놓아두면 멈춘 자리에서 켜진다
+##   RUN    더블클릭하면 바로 실행된다 (광고창에 던져 맞혀도 실행)
+## 한 번 쓰면 없어진다. power = 부품을 하나 더 넣어 강화했으면 1.5
 
-const SIZES := {"virus": Vector2(16, 16), "bomb": Vector2(16, 18), "zip": Vector2(20, 15), "taskkill": Vector2(58, 13)}
-const VIRUS_TICK := 0.4
-const VIRUS_DMG := 4
-const VIRUS_TIME := 6.0
-const VIRUS_CRUSH := 1.5     # 창에 붙으면 이만큼 뒤 박살
-const BOMB_FUSE := 1.2
-const BOMB_RADIUS := 80.0
-const BOMB_DMG := 40
-const ZIP_RADIUS := 160.0
-const ZIP_TIME := 2.5
-const KILL_DMG := 150
+enum { THROW, PLACE, RUN }
+const DOUBLE_CLICK := 0.4
+const USE_TEXT := ["던지기", "놓아두기", "더블클릭"]
 
 var kind := "virus"
 var power := 1.0
-var stuck_to = null          # 붙어 있는 대상 (광고창이나 창)
-var stuck_off := Vector2.ZERO
-var stuck_t := 0.0
-var tick := 0.0
-var fuse := -1.0
-var open_t := -1.0
-var released_t := -1.0
 var used := false
 var spin := 0.0
+var released_t := -1.0
+var last_press := -10.0
+var deployed := false        # PLACE: 켜졌다
+var stuck_to = null          # 붙어 있는 대상 (바이러스·톱니)
+var stuck_off := Vector2.ZERO
 
+
+# --- 종류별 스크립트가 채우는 곳 ---
+
+func use_type() -> int:
+	return THROW
+
+
+func app_size() -> Vector2:
+	return Vector2(16, 16)
+
+
+func app_color() -> Color:
+	return Game.LINE
+
+
+func _on_hit_boss(_boss) -> void:
+	pass
+
+
+func _on_hit_window(_w: PopupAd) -> void:
+	pass
+
+
+## 무엇이든 닿았다 (thrown = 방금 던졌나)
+func _on_touch(_b: Node, _thrown: bool) -> void:
+	pass
+
+
+func _on_deploy() -> void:
+	pass
+
+
+func _on_run() -> void:
+	pass
+
+
+func _on_released() -> void:
+	pass
+
+
+func _app_process(_delta: float) -> void:
+	pass
+
+
+func _draw_app() -> void:
+	pass
+
+
+# --- 공통 ---
 
 func _ready() -> void:
-	setup(SIZES.get(kind, Vector2(16, 16)), Game.L_SMALL, 0.6, 0.25)
+	setup(app_size(), Game.L_SMALL, 0.6, 0.25)
 	add_to_group("app")
 	priority = 2
 	z_index = 7
 	hold_speed = 1200.0
-	color_main = _color()
+	color_main = app_color()
 	boss_damage = 1   # hit_boss를 부르게만 (실제 효과는 종류마다)
-
-
-func _color() -> Color:
-	match kind:
-		"virus": return Game.BLUE
-		"bomb": return Game.ACCENT
-		"zip": return Game.ACCENT
-		"taskkill": return Game.RED
-	return Game.LINE
+	if use_type() == RUN:
+		Game.show_hint("run", self, "lmb2", Vector2(0, -20), func(): return Game.stats.runs > 0, func(): return not used, 3)
 
 
 func app_name() -> String:
@@ -57,20 +89,41 @@ func app_name() -> String:
 
 
 func press(point: Vector2, button: int) -> int:
-	if stuck_to != null or open_t >= 0.0 or used:
+	if used or deployed or stuck_to != null:
 		return 0
+	if button == MOUSE_BUTTON_LEFT and use_type() == RUN:
+		if Game.now - last_press < DOUBLE_CLICK:
+			run()
+			return 1
+		last_press = Game.now
 	var r := super(point, button)
 	if r == 2:
 		Sfx.play("grab", 0.0, 1.1)
-		fuse = -1.0
 	return r
 
 
 func _on_release() -> void:
 	released_t = 0.0
-	if kind == "bomb":
-		fuse = BOMB_FUSE
-		Sfx.play("blip", -4.0, 1.6)
+	_on_released()
+
+
+## 실행 (더블클릭). 한 번만
+func run() -> void:
+	if used:
+		return
+	used = true
+	disarm()
+	held = false
+	if is_instance_valid(Game.hand):
+		Game.hand.let_go(self)
+	Game.stats.runs += 1
+	Sfx.play("click", 0.0, 1.25)
+	if Game.fx:
+		Game.fx.burst(global_position, app_color(), 12, 160.0)
+		Game.fx.ring(global_position, 30.0, app_color())
+	_on_run()
+	if not is_queued_for_deletion():
+		queue_free()
 
 
 ## 작업 관리자가 끝내 버림
@@ -83,122 +136,62 @@ func force_quit() -> void:
 	vanish()
 
 
-# --- 맞힘 ---
-
 func hit_boss(boss) -> void:
 	if used or not is_armed():
 		return
-	match kind:
-		"virus":
-			_stick(boss)
-		"bomb":
-			_explode()
-		"taskkill":
-			used = true
-			disarm()
-			boss.take_hit(roundi(KILL_DMG * power), global_position, 60.0)
-			Sfx.play("slam", -2.0, 1.4)
-			if Game.fx:
-				Game.fx.float_text(global_position + Vector2(0, -30), "광고.exe 작업 끝냄", Game.RED, true)
-				Game.fx.burst(global_position, Game.RED, 14, 200.0)
-				Game.fx.shake(6.0)
-			Game.hitstop(0.08, 0.05)
-			queue_free()
+	match use_type():
+		RUN:
+			run()
+		THROW:
+			_on_hit_boss(boss)
 		_:
-			super(boss)
+			disarm()
+			linear_velocity = (global_position - boss.global_position).normalized() * 160.0 + Vector2(0, -60)
 
 
 func _on_body_entered(b: Node) -> void:
-	if used or not is_instance_valid(b) or b.is_queued_for_deletion() or held:
+	if used or deployed or not is_instance_valid(b) or b.is_queued_for_deletion() or held:
 		return
 	# 부딪힘은 한 박자 뒤에 불려서 그땐 이미 튕겨 느려져 있다: 속도 말고 던진 시각으로 본다
 	var thrown := Game.now - thrown_at < 1.5
-	if b is PopupAd and not b.crushed and thrown:
-		match kind:
-			"virus":
-				_stick(b)
-				return
-			"bomb":
-				_explode()
-				return
-			"taskkill":
-				_kill_windows()
-				return
-	if kind == "bomb" and fuse > 0.0 and thrown:
-		_explode()
+	if use_type() == THROW and thrown and b is PopupAd and not b.crushed and stuck_to == null:
+		_on_hit_window(b)
+		if used or is_queued_for_deletion():
+			return
+	_on_touch(b, thrown)
 
 
-func _stick(target: Node2D) -> void:
+## 붙는다 (바이러스·톱니): 맞은 자리 그대로 매달려 따라다닌다. 창보다 앞에 그린다
+func stick(target: Node2D) -> void:
 	disarm()
 	stuck_to = target
-	# 맞은 자리 그대로 (광고창 테두리에 매달린다). 광고창·창보다 앞에 그린다
 	stuck_off = global_position - target.global_position
 	z_index = 30
-	stuck_t = VIRUS_TIME * power
-	tick = 0.0
 	freeze = true
 	collision_layer = 0
 	collision_mask = 0
-	Sfx.play("snap", -2.0, 1.4)
-	if Game.fx:
-		Game.fx.burst(global_position, Game.BLUE, 6, 80.0)
 	if is_instance_valid(Game.hand):
 		Game.hand.let_go(self)
 
 
-func _unstick() -> void:
-	stuck_to = null
-	used = true
-	vanish()
+## 붙은 대상이 사라졌나
+func stuck_gone() -> bool:
+	var tgt = stuck_to
+	return not is_instance_valid(tgt) or tgt.is_queued_for_deletion() or (tgt is PopupAd and tgt.crushed)
 
 
-func _explode() -> void:
-	if used:
-		return
-	used = true
-	var c := global_position
-	var r := BOMB_RADIUS * (1.0 + (power - 1.0) * 0.5)
-	Sfx.play("slam", 0.0, 1.25)
-	Sfx.play("error", -6.0, 0.7)
-	Game.hitstop(0.07, 0.05)
-	if Game.fx:
-		Game.fx.ring(c, r, Game.ACCENT)
-		Game.fx.burst(c, Game.ACCENT, 16, 240.0, 3.0)
-		Game.fx.shake(7.0)
-		Game.fx.float_text(c + Vector2(0, -20), "쾅", Game.ACCENT, true)
-	var b = Game.boss
-	if is_instance_valid(b) and b.is_open():
-		var br := Rect2(b.global_position - Boss.SIZE * 0.5, Boss.SIZE)
-		var near := Vector2(clampf(c.x, br.position.x, br.end.x), clampf(c.y, br.position.y, br.end.y))
-		if near.distance_to(c) < r:
-			b.take_hit(roundi(BOMB_DMG * power), near, 30.0)
-	for p in get_tree().get_nodes_in_group("popup"):
-		if is_instance_valid(p) and not p.crushed and p.global_position.distance_to(c) < r + 24.0:
-			p.crush("쾅", true, true)
-	for o in get_tree().get_nodes_in_group("ui_body"):
-		if o == self or not is_instance_valid(o) or o.freeze or o.held or o.is_queued_for_deletion():
-			continue
-		var d: Vector2 = o.global_position - c
-		if d.length() < r:
-			o.sleeping = false
-			o.linear_velocity += d.normalized() * 380.0 * (1.0 - d.length() / r) + Vector2(0, -80)
-	queue_free()
+## PLACE: 그 자리에 선다 (못 집는다, 안 부딪힌다)
+func plant(upright := true) -> void:
+	freeze = true
+	collision_layer = 0
+	collision_mask = 0
+	linear_velocity = Vector2.ZERO
+	angular_velocity = 0.0
+	if upright:
+		rotation = 0.0
+	if is_instance_valid(Game.hand):
+		Game.hand.let_go(self)
 
-
-func _kill_windows() -> void:
-	used = true
-	disarm()
-	Sfx.play("close", 0.0, 0.8)
-	if Game.fx:
-		Game.fx.float_text(global_position + Vector2(0, -20), "작업 끝내기", Game.RED, true)
-		Game.fx.shake(4.0)
-	for p in get_tree().get_nodes_in_group("popup"):
-		if is_instance_valid(p) and not p.crushed:
-			p.crush("작업 끝냄", true, true)
-	queue_free()
-
-
-# --- 매 프레임 ---
 
 func _physics_process(delta: float) -> void:
 	super(delta)
@@ -207,159 +200,44 @@ func _physics_process(delta: float) -> void:
 	spin += delta
 	if released_t >= 0.0 and not held:
 		released_t += delta
-	if stuck_to != null:
-		_update_stuck(delta)
-		return
-	if held or used:
-		return
-	if kind == "bomb" and fuse > 0.0:
-		fuse -= delta
-		if fuse <= 0.0:
-			_explode()
-			return
-	if kind == "zip":
-		_update_zip(delta)
-
-
-func _update_stuck(delta: float) -> void:
-	var tgt = stuck_to
-	if not is_instance_valid(tgt) or tgt.is_queued_for_deletion() or (tgt is PopupAd and tgt.crushed):
-		_unstick()
-		return
-	global_position = tgt.global_position + stuck_off
-	stuck_t -= delta
-	tick += delta
-	if tgt is PopupAd:
-		if tick >= VIRUS_CRUSH:
-			tgt.crush("응답 없음")
-			_unstick()
-		return
-	if tick >= VIRUS_TICK:
-		tick -= VIRUS_TICK
-		if tgt.has_method("is_open") and tgt.is_open():
-			tgt.take_hit(roundi(VIRUS_DMG * power), global_position, 1.0)
-	if stuck_t <= 0.0:
-		_unstick()
-
-
-func _update_zip(delta: float) -> void:
-	if open_t < 0.0:
-		# 놓은 뒤 거의 멈추면(또는 1초 지나면) 열린다
-		if released_t >= 0.0 and (released_t > 1.0 or (released_t > 0.2 and linear_velocity.length() < 40.0)):
-			open_t = ZIP_TIME * power
-			freeze = true
-			collision_layer = 0
-			collision_mask = 0
-			Sfx.play("drop", -2.0, 0.6)
-			if Game.fx:
-				Game.fx.float_text(global_position + Vector2(0, -18), "압축 중...", Game.ACCENT)
-		return
-	open_t -= delta
-	var c := global_position
-	var rad := ZIP_RADIUS * power
-	for o in get_tree().get_nodes_in_group("part"):
-		if not is_instance_valid(o) or o.held or o.is_queued_for_deletion():
-			continue
-		var d: Vector2 = c - o.global_position
-		if d.length() < rad and d.length() > 12.0:
-			o.sleeping = false
-			o.linear_velocity = o.linear_velocity.lerp(d.normalized() * 300.0, 0.25)
-	for p in get_tree().get_nodes_in_group("popup"):
-		if not is_instance_valid(p) or p.held or p.crushed:
-			continue
-		var d: Vector2 = c - p.global_position
-		if d.length() < 36.0:
-			p.crush("압축됨", true, true)
-		elif d.length() < rad:
-			if p.floating:
-				p._fall()
-			p.sleeping = false
-			p.linear_velocity = p.linear_velocity.lerp(d.normalized() * 260.0, 0.2)
-	if open_t <= 0.0:
-		used = true
-		if Game.fx:
-			Game.fx.burst(c, Game.ACCENT, 10, 120.0)
-		Sfx.play("pop", -2.0, 0.8)
-		queue_free()
+	if use_type() == PLACE and not deployed and not used and not held and released_t >= 0.0 \
+			and (released_t > 1.0 or (released_t > 0.2 and linear_velocity.length() < 40.0)):
+		deployed = true
+		Sfx.play("drop", -2.0, 0.8)
+		_on_deploy()
+	if not is_queued_for_deletion():
+		_app_process(delta)
 
 
 # --- 그리기 ---
 
 func _draw() -> void:
-	var ink := Color(0.05, 0.04, 0.09)
-	var s := size
-	var r := rect()
-	if stuck_to == null:
-		draw_rect(Rect2(r.position + shadow_off(2.0), s), Px.SHADOW)
-	match kind:
-		"virus":
-			# 체크박스 둘레를 로딩 링이 돈다. 붙으면 링이 커지고 빨리 돈다
-			var big := stuck_to != null
-			var rad := 11.0 if big else 7.0
-			var spd := 14.0 if big else 8.0
-			var head := int(spin * spd) % 10
-			for i in 10:
-				var p := (Vector2.from_angle(i * TAU / 10.0) * rad).round() - Vector2(1, 1)
-				var age := (head - i + 10) % 10
-				draw_rect(Rect2(p - Vector2(1, 1), Vector2(4, 4)), Color(ink, 0.8))
-				draw_rect(Rect2(p, Vector2(2, 2)), Game.TEXT if age == 0 else Game.BLUE.lerp(Color(Game.BLUE, 0.2), age / 9.0))
-			var box := Rect2(-4, -4, 9, 9)
-			draw_rect(box.grow(1.0), ink)
-			draw_rect(box, Game.LINE)
-			draw_rect(box.grow(-1.0), Color(0.12, 0.09, 0.18))
-			for p in [Vector2(-2, 0), Vector2(-1, 1), Vector2(0, 2), Vector2(1, 1), Vector2(2, 0), Vector2(3, -1)]:
-				draw_rect(Rect2(p, Vector2(1, 2)), Game.GREEN)
-			if big:
-				draw_set_transform(Vector2.ZERO, -rotation, Vector2.ONE)
-				var dots := ".".repeat(1 + int(spin * 3.0) % 3)
-				Px.text_outline(self, Vector2(-22, -26), "응답 대기 중" + dots, 10, Game.BLUE, Game.font_small, Vector2(1, 1))
-				draw_set_transform(Vector2.ZERO)
-		"bomb":
-			# 스피커 + 경고 딱지. 심지가 타면 빨갛게 깜빡 (끝날수록 빨리)
-			var hot := fuse > 0.0 and int(fuse * (6.0 if fuse > 0.5 else 14.0)) % 2 == 0
-			var body := Rect2(-7, -8, 14, 17)
-			Px.notched(self, body.grow(1.0), 1.0, ink)
-			Px.notched(self, body, 1.0, Game.RED if hot else Color(0.3, 0.27, 0.38))
-			draw_rect(Rect2(-5, -6, 10, 1), Color(1, 1, 1, 0.2))
-			# 콘
-			for i in 3:
-				var w := 8.0 - i * 2.0
-				draw_rect(Rect2(-w * 0.5, 1 - w * 0.5 + i * 0.0, w, w), ink if i % 2 == 0 else Game.DIM)
-			draw_rect(Rect2(-1, 0, 2, 2), Game.LINE)
-			# 경고 딱지
-			draw_rect(Rect2(-3, -7, 6, 4), Game.ACCENT)
-			draw_rect(Rect2(0, -6, 1, 2), ink)
-			if fuse > 0.0:
-				draw_set_transform(Vector2.ZERO, -rotation, Vector2.ONE)
-				Px.text_outline(self, Vector2(-3, -22), str(ceili(fuse)), 10, Game.RED, Game.font_small, Vector2(1, 1))
-				draw_set_transform(Vector2.ZERO)
-		"zip":
-			var body := Rect2(-10, -5, 20, 12)
-			draw_rect(Rect2(-10, -7, 8, 2).grow(1.0), ink)
-			draw_rect(body.grow(1.0), ink)
-			draw_rect(Rect2(-10, -7, 8, 2), Game.ACCENT.darkened(0.2))
-			draw_rect(body, Game.ACCENT)
-			# 지퍼 (스크롤바 줄무늬)
-			for i in 5:
-				draw_rect(Rect2(-1 + (i % 2), -5 + i * 2, 2, 1), ink)
-			draw_rect(Rect2(-2, 5, 4, 2), Game.LINE)
-			if open_t >= 0.0:
-				# 빨아들이는 고리
-				var rad := ZIP_RADIUS * power
-				for i in 3:
-					var k := fmod(spin * 1.6 + i / 3.0, 1.0)
-					var rr := rad * (1.0 - k)
-					draw_arc(Vector2.ZERO, rr, 0.0, TAU, 40, Color(Game.ACCENT, 0.35 * k), 1.0)
-		"taskkill":
-			Px.notched(self, r.grow(1.0), 1.0, ink)
-			Px.notched(self, r, 1.0, Game.RED)
-			draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(s.x - 2, 1)), Color(1, 1, 1, 0.3))
-			draw_rect(Rect2(r.position + Vector2(1, s.y - 2), Vector2(s.x - 2, 1)), Color(0, 0, 0, 0.3))
-			Px.text_center(self, Vector2(0, -1), "작업 끝내기", 10, Game.TEXT, Game.font_small)
-	# 이름: 손이 올라가 있거나 들고 있을 때
+	_draw_app()
+	# 이름과 쓰는 법: 손이 올라가 있거나 들고 있을 때
 	var hovered: bool = is_instance_valid(Game.hand) and Game.hand.hover == self
-	if (held or hovered) and stuck_to == null:
+	if (held or hovered) and stuck_to == null and not deployed and not used:
 		draw_set_transform(Vector2.ZERO, -rotation, Vector2.ONE)
 		var n := app_name()
-		Px.text_outline(self, Vector2(-Px.text_size(n, 10, Game.font_small).x * 0.5, -s.y * 0.5 - 18.0), n, 10, Game.ACCENT, Game.font_small, Vector2(1, 1))
+		var top := -maxf(size.x, size.y) * 0.5 - 8.0
+		Px.text_outline(self, Vector2(-Px.text_size(n, 10, Game.font_small).x * 0.5, top - 20.0), n, 10, Game.ACCENT, Game.font_small, Vector2(1, 1))
+		var u: String = USE_TEXT[use_type()]
+		Px.text_outline(self, Vector2(-Px.text_size(u, 10, Game.font_small).x * 0.5, top - 10.0), u, 10, Game.DIM, Game.font_small, Vector2(1, 1))
 		draw_set_transform(Vector2.ZERO)
+
+
+## 작은 앱 아이콘 바탕 (그림자 + 검은 테두리 + 색 판)
+func icon_base(r: Rect2, col: Color, notch := 1.0) -> void:
+	if stuck_to == null and not deployed:
+		Px.notched(self, Rect2(r.position + shadow_off(2.0), r.size), notch, Px.SHADOW)
+	Px.notched(self, r.grow(1.0), notch, Color(0.05, 0.04, 0.09))
+	Px.notched(self, r, notch, col)
+	draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(r.size.x - 2.0, 1)), Color(1, 1, 1, 0.3))
+
+
+## 화면 기준 좌표로 그리기 시작 / 끝
+func begin_screen() -> void:
+	draw_set_transform_matrix(global_transform.affine_inverse())
+
+
+func end_screen() -> void:
+	draw_set_transform(Vector2.ZERO)

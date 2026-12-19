@@ -4,6 +4,7 @@ extends Node2D
 ## 두 개 이상 넣고 "빌드"를 누르면 조합표(recipes.gd)대로 앱이 튀어나와 그대로 손에 쥐어진다.
 ## 아직 못 찾은 조합은 이름 대신 "???". 맞는 조합이 없으면 부품이 도로 튀어나오고 경고창이 하나 뜬다.
 ## 넣어 둔 칸을 누르면 그 부품을 다시 꺼내 든다.
+## "연결 끊김" 창이 떠 있으면 오프라인이라 빌드가 안 된다.
 
 const X0 := 404.0
 const SLOT := 17.0
@@ -54,6 +55,14 @@ func build_rect() -> Rect2:
 ## 부품이 이 안에 오면 칸에 들어간다 (작업 표시줄 바로 위 공간까지)
 func drop_rect() -> Rect2:
 	return Rect2(X0 - 8.0, _fy() - 44.0, W + 16.0, 70.0)
+
+
+## 연결 끊김 창이 떠 있다
+func offline() -> bool:
+	for p in get_tree().get_nodes_in_group("popup"):
+		if is_instance_valid(p) and p.kind == "wifi" and not p.crushed:
+			return true
+	return false
 
 
 func has_room() -> bool:
@@ -137,6 +146,12 @@ func build():
 		Sfx.play("blip", -4.0, 0.7)
 		if Game.fx:
 			Game.fx.float_text(Vector2(build_rect().get_center().x, _fy() - 20.0), "부품 두 개부터", Game.DIM)
+		return null
+	if offline():
+		fail_t = 0.5
+		Sfx.play("error", -4.0, 0.8)
+		if Game.fx:
+			Game.fx.float_text(Vector2(build_rect().get_center().x, _fy() - 20.0), "인터넷 연결 없음", Game.RED)
 		return null
 	var at := Vector2(slot_rect(1).get_center().x, _fy() - 12.0)
 	var m := Recipes.find(slots)
@@ -232,14 +247,18 @@ func _draw() -> void:
 		elif i == slots.size() and carrying and blink:
 			Px.dashed(self, r.grow(-2.0), Color(Game.ACCENT, 0.7), 2.0)
 	var br := build_rect()
-	var can_build := slots.size() >= 2
+	var off := offline()
+	var can_build := slots.size() >= 2 and not off
 	var bg := Game.ACCENT if can_build else Color(0.13, 0.11, 0.19)
 	if built_t > 0.0:
 		bg = Game.TEXT
 	Px.notched(self, br, 1.0, bg)
 	if can_build:
 		draw_rect(Rect2(br.position + Vector2(1, br.size.y - 2), Vector2(br.size.x - 2, 1)), Color(0, 0, 0, 0.3))
-	Px.text_center(self, br.get_center() + Vector2(0, -1), "빌드", 10, Game.BG if can_build or built_t > 0.0 else Game.DIM, Game.font_small)
+	if off:
+		Px.text_center(self, br.get_center() + Vector2(0, -1), "오프라인", 10, Game.RED if blink else Color(Game.RED, 0.6), Game.font_small)
+	else:
+		Px.text_center(self, br.get_center() + Vector2(0, -1), "빌드", 10, Game.BG if can_build or built_t > 0.0 else Game.DIM, Game.font_small)
 	# 미리 보기: 작업 표시줄 바로 위
 	var pv := preview()
 	if pv != "":

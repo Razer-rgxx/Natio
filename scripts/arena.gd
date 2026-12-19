@@ -176,7 +176,7 @@ func _draw_tabs(fy: float) -> void:
 	for p in get_tree().get_nodes_in_group("popup"):
 		if p.kind == "ad":
 			ads += 1
-		elif p.kind == "taskmgr":
+		elif PopupAd.ELITES.has(p.kind) and tm == null:
 			tm = p
 		else:
 			others += 1
@@ -186,8 +186,9 @@ func _draw_tabs(fy: float) -> void:
 	if others > 0 and x < TABS_END - 60.0:
 		x = _tab(x, fy, "창 ×%d" % others, TAB_BG, Game.TEXT, Game.LINE, 1.0, Game.LINE if pf else none)
 	if tm != null and x < TABS_END - 60.0:
-		var hot: bool = tm.atk_t < 0.9 and blink
-		x = _tab(x, fy, "작업 관리자", Color(0.35, 0.1, 0.12) if hot else TAB_BG, Game.TEXT, Game.RED, float(tm.hp) / PopupAd.TASKMGR_HP, Game.RED if hot else none)
+		var hot: bool = (tm.atk_t < 0.9 or tm.reg_edit != "") and blink
+		var tname: String = "작업 관리자" if tm.kind == "taskmgr" else "레지스트리"
+		x = _tab(x, fy, tname, Color(0.35, 0.1, 0.12) if hot else TAB_BG, Game.TEXT, Game.RED, float(tm.hp) / tm.max_hp, Game.RED if hot else none)
 	if Game.main and is_instance_valid(Game.main.pause_win) and x < TABS_END - 60.0:
 		x = _tab(x, fy, "일시정지", TAB_BG, Game.TEXT, Game.LINE, 1.0, none)
 	if Game.state == Game.State.TITLE:

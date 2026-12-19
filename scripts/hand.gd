@@ -136,11 +136,63 @@ func let_go(o) -> void:
 func drop() -> void:
 	if holding != null and is_instance_valid(holding):
 		var v := mouse_vel
-		holding.release(v)
-		if v.length() > Game.THROW_MIN and holding is UiBody:
+		var o = holding
+		o.release(v)
+		if v.length() > Game.THROW_MIN and o is UiBody:
 			Sfx.play("throw", -2.0, clampf(v.length() / 600.0, 0.8, 1.3))
 			fling_t = 0.25
+			if Game.copy_t > 0.0 and Game.copy_n > 0:
+				paste(o, v)
 	holding = null
+
+
+## 복사 붙여넣기: 방금 던진 것과 똑같은 게 조금씩 다른 방향으로 같이 날아간다. 복사가 안 되는 건 그대로 둔다
+func paste(o: UiBody, v: Vector2) -> int:
+	var made := 0
+	var angs := [0.22, -0.22, 0.44]
+	for i in Game.copy_n:
+		var c := clone_of(o)
+		if c == null:
+			break
+		c.position = o.global_position + Vector2(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0))
+		c.rotation = o.rotation
+		Game.main.spawn(c)
+		c.linear_velocity = v.limit_length(Game.THROW_MAX).rotated(angs[i % angs.size()])
+		c.thrown_at = Game.now
+		if c is PopupAd:
+			c._fall()
+			c.open_k = 1.0
+		made += 1
+	if made > 0:
+		Game.copy_t = 0.0
+		Game.copy_n = 0
+		Sfx.play("snap", -2.0, 1.5)
+		if Game.fx:
+			Game.fx.float_text(o.global_position + Vector2(0, -22), "Ctrl+V ×%d" % made, Game.ACCENT, true)
+	return made
+
+
+## 복사본을 만든다 (안 되는 것이면 null)
+static func clone_of(o: UiBody) -> UiBody:
+	if o is DmgNumber:
+		var n := DmgNumber.make(o.text, DmgNumber.MINE, o.big)
+		return n
+	if o is Part:
+		var pp := Part.make(o.kind, Vector2.ZERO)
+		pp.fresh = 0.0
+		return pp
+	if o is AppItem:
+		return Recipes.make(o.kind, o.power)
+	if o is AdStrip:
+		var s := AdStrip.new()
+		s.uses = o.uses
+		return s
+	if o is PopupAd:
+		var w := PopupAd.new()
+		w.kind = o.kind
+		w.floating = false
+		return w
+	return null
 
 
 ## 누른 채로 휘두르면 스치는 숫자·조각·글자를 낚아챈다

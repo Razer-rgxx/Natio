@@ -10,13 +10,21 @@ const NAMES := {
 	"strip": "광고 띠", "x": "닫기 X", "check": "체크박스", "ring": "로딩 링",
 	"slider": "볼륨 슬라이더", "warn": "경고 아이콘", "scroll": "스크롤바", "folder": "폴더",
 	"kill": "강제 종료",
+	"cursor": "마우스 커서", "bell": "알림 종", "battery": "배터리", "plug": "충전기",
+	"shield": "백신 방패", "cookie": "쿠키", "camera": "카메라", "hourglass": "모래시계",
+	"wifi": "와이파이", "key": "레지스트리 키",
 }
 const SIZES := {
 	"strip": Vector2(28, 8), "x": Vector2(11, 11), "check": Vector2(11, 11), "ring": Vector2(13, 13),
 	"slider": Vector2(28, 7), "warn": Vector2(15, 13), "scroll": Vector2(7, 26), "folder": Vector2(16, 12),
 	"kill": Vector2(15, 15),
+	"cursor": Vector2(9, 13), "bell": Vector2(12, 12), "battery": Vector2(18, 9), "plug": Vector2(10, 14),
+	"shield": Vector2(12, 14), "cookie": Vector2(12, 12), "camera": Vector2(16, 11), "hourglass": Vector2(9, 14),
+	"wifi": Vector2(15, 11), "key": Vector2(17, 8),
 }
-const RARE := ["kill"]
+const RARE := ["kill", "key"]
+const TEAL := Color(0.35, 0.85, 0.75)
+const BROWN := Color(0.85, 0.62, 0.38)
 const TAKE_TIME := 1.2   # 손을 뗀 뒤 이 시간 안에 칸 위로 오면 들어간다
 
 var kind := "x"
@@ -41,11 +49,18 @@ static func name_of(k: String) -> String:
 static func color_of(k: String) -> Color:
 	match k:
 		"strip": return Game.PINK
-		"check", "slider": return Game.GREEN
-		"ring": return Game.BLUE
-		"warn", "folder": return Game.ACCENT
-		"kill": return Game.RED
+		"check", "slider", "battery": return Game.GREEN
+		"ring", "wifi": return Game.BLUE
+		"warn", "folder", "bell", "hourglass", "key": return Game.ACCENT
+		"kill", "camera": return Game.RED
+		"shield": return TEAL
+		"cookie": return BROWN
 	return Game.LINE
+
+
+## 희귀하지 않은 부품 중 아무거나
+static func random_common() -> String:
+	return SIZES.keys().filter(func(k): return not RARE.has(k)).pick_random()
 
 
 func _ready() -> void:
@@ -238,8 +253,149 @@ static func draw_art(ci: CanvasItem, k: String, c: Vector2, small := false, t :=
 			for p in [Vector2(-3, -2), Vector2(-4, -1), Vector2(-4, 0), Vector2(-4, 1), Vector2(-3, 2), Vector2(-2, 3), Vector2(-1, 3), Vector2(0, 3), Vector2(1, 3), Vector2(2, 2), Vector2(3, 1), Vector2(3, 0), Vector2(3, -1), Vector2(2, -2)]:
 				ci.draw_rect(Rect2(o + p, Vector2(1, 1)), Game.TEXT)
 			ci.draw_rect(Rect2(o + Vector2(0, -5), Vector2(1, 5)), Game.TEXT)
+		"cursor":
+			# 마우스 화살표
+			_shape(ci, o + Vector2(-3, -6), [[0, 0, 1], [0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5], [0, 5, 6], [0, 6, 7],
+				[0, 7, 4], [0, 8, 2], [3, 8, 2], [0, 9, 1], [3, 9, 2], [4, 10, 2], [4, 11, 2]], Game.TEXT, shadow)
+		"bell":
+			_shape(ci, o, [[-1, -5, 2], [-2, -4, 4], [-3, -3, 6], [-3, -2, 6], [-3, -1, 6], [-3, 0, 6], [-4, 1, 8], [-5, 2, 10], [-1, 3, 2]],
+				Game.ACCENT, shadow)
+			if not shadow:
+				ci.draw_rect(Rect2(o + Vector2(-2, -3), Vector2(1, 3)), Color(1, 1, 1, 0.5))
+				ci.draw_rect(Rect2(o + Vector2(-1, 3), Vector2(2, 1)), Game.ACCENT.darkened(0.45))
+				if int(t * 4.0) % 4 == 0:
+					ci.draw_rect(Rect2(o + Vector2(5, -5), Vector2(1, 2)), Game.TEXT)
+					ci.draw_rect(Rect2(o + Vector2(-6, -5), Vector2(1, 2)), Game.TEXT)
+		"battery":
+			var l := 11.0 if small else 15.0
+			var r := Rect2(o + Vector2(-l * 0.5 - 1.0, -4), Vector2(l, 8))
+			var tip := Rect2(Vector2(r.end.x, o.y - 2), Vector2(2, 4))
+			if shadow:
+				ci.draw_rect(r, sh)
+				ci.draw_rect(tip, sh)
+				return
+			ci.draw_rect(r.grow(1.0), ink)
+			ci.draw_rect(tip.grow(1.0), ink)
+			ci.draw_rect(r, Game.LINE)
+			ci.draw_rect(tip, Game.LINE)
+			ci.draw_rect(r.grow(-1.0), Color(0.1, 0.08, 0.15))
+			# 빨간 한 칸 (깜빡)
+			if int(t * 3.0) % 2 == 0:
+				ci.draw_rect(Rect2(r.position + Vector2(2, 2), Vector2(3, 4)), Game.RED)
+		"plug":
+			var body := Rect2(o + Vector2(-4, -3), Vector2(8, 6))
+			if shadow:
+				ci.draw_rect(body, sh)
+				ci.draw_rect(Rect2(o + Vector2(-3, -7), Vector2(6, 4)), sh)
+				ci.draw_rect(Rect2(o + Vector2(-1, 3), Vector2(2, 4)), sh)
+				return
+			for r in [Rect2(o + Vector2(-3, -7), Vector2(2, 4)), Rect2(o + Vector2(1, -7), Vector2(2, 4)), Rect2(o + Vector2(-1, 3), Vector2(2, 4))]:
+				ci.draw_rect(r.grow(1.0), ink)
+			ci.draw_rect(body.grow(1.0), ink)
+			ci.draw_rect(Rect2(o + Vector2(-3, -7), Vector2(2, 4)), Game.ACCENT.lerp(Game.LINE, 0.5))
+			ci.draw_rect(Rect2(o + Vector2(1, -7), Vector2(2, 4)), Game.ACCENT.lerp(Game.LINE, 0.5))
+			ci.draw_rect(body, Game.LINE)
+			ci.draw_rect(Rect2(body.position + Vector2(0, 5), Vector2(8, 1)), Color(0, 0, 0, 0.3))
+			ci.draw_rect(Rect2(o + Vector2(-1, 3), Vector2(2, 4)), Color(0.25, 0.22, 0.32))
+		"shield":
+			var rows := []
+			for y in range(-6, 2):
+				rows.append([-5, y, 10])
+			rows.append_array([[-4, 2, 8], [-3, 3, 6], [-2, 4, 4], [-1, 5, 2]])
+			_shape(ci, o, rows, TEAL, shadow)
+			if not shadow:
+				ci.draw_rect(Rect2(o + Vector2(-5, -6), Vector2(10, 1)), Color(1, 1, 1, 0.35))
+				for p in [Vector2(-3, -1), Vector2(-2, 0), Vector2(-1, 1), Vector2(0, 0), Vector2(1, -1), Vector2(2, -2), Vector2(3, -3)]:
+					ci.draw_rect(Rect2(o + p, Vector2(1, 2)), Game.TEXT)
+		"cookie":
+			# 한 입 베어 문 쿠키
+			_shape(ci, o, [[-2, -5, 2], [-4, -4, 5], [-5, -3, 7], [-5, -2, 9], [-5, -1, 10], [-5, 0, 10], [-5, 1, 10], [-5, 2, 10],
+				[-4, 3, 8], [-2, 4, 4]], BROWN, shadow)
+			if not shadow:
+				var chip := BROWN.darkened(0.6)
+				for p in [Vector2(-3, -2), Vector2(1, 0), Vector2(-2, 2), Vector2(3, 2), Vector2(-1, -4)]:
+					ci.draw_rect(Rect2(o + p, Vector2(2, 1)), chip)
+				ci.draw_rect(Rect2(o + Vector2(-4, -3), Vector2(1, 2)), Color(1, 1, 1, 0.3))
+		"camera":
+			var r := Rect2(o + Vector2(-7, -4), Vector2(14, 9))
+			if shadow:
+				ci.draw_rect(r, sh)
+				return
+			Px.notched(ci, r.grow(1.0), 1.0, ink)
+			Px.notched(ci, r, 1.0, Color(0.32, 0.29, 0.42))
+			ci.draw_rect(Rect2(r.position + Vector2(1, 0), Vector2(12, 1)), Color(1, 1, 1, 0.25))
+			var lens := Rect2(o + Vector2(-3, -3), Vector2(7, 7))
+			Px.notched(ci, lens, 2.0, Game.LINE)
+			ci.draw_rect(lens.grow(-2.0), ink)
+			ci.draw_rect(Rect2(lens.position + Vector2(2, 2), Vector2(1, 1)), Game.TEXT)
+			if int(t * 2.0) % 2 == 0:
+				ci.draw_rect(Rect2(o + Vector2(4, -3), Vector2(2, 2)), Game.RED)
+		"hourglass":
+			var glass := [[-4, -7, 9], [-3, -6, 7], [-3, -5, 7], [-2, -4, 5], [-1, -3, 3], [0, -2, 1], [-1, -1, 3], [-2, 0, 5],
+				[-3, 1, 7], [-3, 2, 7], [-4, 3, 9]]
+			_shape(ci, o, glass, Color(0.3, 0.3, 0.46), shadow)
+			if not shadow:
+				var wood := BROWN.darkened(0.25)
+				ci.draw_rect(Rect2(o + Vector2(-4, -7), Vector2(9, 1)), wood)
+				ci.draw_rect(Rect2(o + Vector2(-4, 3), Vector2(9, 1)), wood)
+				ci.draw_rect(Rect2(o + Vector2(-2, -5), Vector2(5, 1)), Game.ACCENT)
+				ci.draw_rect(Rect2(o + Vector2(-1, -4), Vector2(3, 1)), Game.ACCENT)
+				ci.draw_rect(Rect2(o + Vector2(-2, 2), Vector2(5, 1)), Game.ACCENT)
+				ci.draw_rect(Rect2(o + Vector2(-1, 1), Vector2(3, 1)), Game.ACCENT)
+				if int(t * 6.0) % 2 == 0:
+					ci.draw_rect(Rect2(o + Vector2(0, -1), Vector2(1, 1)), Game.ACCENT)
+		"wifi":
+			var c0 := o + Vector2(0, 4)
+			var pts: Array = []
+			for rad in [3.0, 6.0, 9.0]:
+				var n := int(rad * 2.0)
+				for i in n + 1:
+					var a := lerpf(-PI * 0.75, -PI * 0.25, float(i) / n)
+					pts.append((c0 + Vector2.from_angle(a) * rad).round())
+			pts.append(c0 + Vector2(0, -1))
+			for p in pts:
+				ci.draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)) if not shadow else Rect2(p, Vector2(2, 2)), sh if shadow else ink)
+			if not shadow:
+				var lit := int(t * 3.0) % 4
+				for i in pts.size():
+					var ring_i := 0 if i < 7 else (1 if i < 20 else 2)
+					if i == pts.size() - 1:
+						ring_i = -1
+					ci.draw_rect(Rect2(pts[i], Vector2(1, 1)), Game.BLUE if ring_i < lit else Color(Game.BLUE, 0.3))
+		"key":
+			var ring := Rect2(o + Vector2(-8, -3), Vector2(6, 6))
+			var shaft := Rect2(o + Vector2(-2, -1), Vector2(10, 2))
+			if shadow:
+				ci.draw_rect(ring, sh)
+				ci.draw_rect(shaft, sh)
+				return
+			var blink := int(t * 3.0) % 2 == 0
+			var edge := Game.RED if blink else ink
+			Px.notched(ci, ring.grow(1.0), 2.0, edge)
+			ci.draw_rect(shaft.grow(1.0), edge)
+			for tooth in [Rect2(o + Vector2(5, 1), Vector2(2, 2)), Rect2(o + Vector2(2, 1), Vector2(1, 2))]:
+				ci.draw_rect(tooth.grow(1.0), edge)
+			Px.notched(ci, ring, 2.0, Game.ACCENT)
+			ci.draw_rect(ring.grow(-2.0), ink)
+			ci.draw_rect(shaft, Game.ACCENT)
+			ci.draw_rect(Rect2(o + Vector2(5, 1), Vector2(2, 2)), Game.ACCENT)
+			ci.draw_rect(Rect2(o + Vector2(2, 1), Vector2(1, 2)), Game.ACCENT)
+			ci.draw_rect(Rect2(shaft.position, Vector2(10, 1)), Color(1, 1, 1, 0.4))
 		_:
 			ci.draw_rect(Rect2(o - Vector2(5, 5), Vector2(10, 10)), sh if shadow else Game.LINE)
+
+
+## 줄마다 [x, y, 너비]로 적은 도트 모양: 한 칸 큰 검은 테두리 위에 색을 칠한다 (shadow면 그림자색만)
+static func _shape(ci: CanvasItem, o: Vector2, rows: Array, col: Color, shadow: bool) -> void:
+	if shadow:
+		for r in rows:
+			ci.draw_rect(Rect2(o + Vector2(r[0], r[1]), Vector2(r[2], 1)), Px.SHADOW)
+		return
+	var ink := Color(0.05, 0.04, 0.09)
+	for r in rows:
+		ci.draw_rect(Rect2(o + Vector2(r[0] - 1, r[1] - 1), Vector2(r[2] + 2, 3)), ink)
+	for r in rows:
+		ci.draw_rect(Rect2(o + Vector2(r[0], r[1]), Vector2(r[2], 1)), col)
 
 
 ## 점 몇 개로 그린 ×

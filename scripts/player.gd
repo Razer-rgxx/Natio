@@ -136,10 +136,11 @@ func _physics_process(delta: float) -> void:
 		if dash_t <= 0.0:
 			_end_dash()
 	else:
-		velocity.y = minf(velocity.y + GRAVITY * delta, MAX_FALL)
+		velocity.y = minf(velocity.y + GRAVITY * Game.grav_k * delta, MAX_FALL)
 		var acc := ACCEL if is_on_floor() else AIR_ACCEL
+		var charged := Game.charge_t > 0.0
 		if absf(ix) > 0.01:
-			velocity.x = move_toward(velocity.x, ix * SPEED, acc * delta)
+			velocity.x = move_toward(velocity.x, ix * SPEED * (1.5 if charged else 1.0), acc * (1.4 if charged else 1.0) * delta)
 			facing = signf(ix)
 			walked += absf(velocity.x) * delta
 		else:
@@ -152,7 +153,7 @@ func _physics_process(delta: float) -> void:
 		if ctrl and Input.is_action_just_pressed("jump"):
 			buffer = BUFFER
 		if buffer > 0.0 and coyote > 0.0:
-			velocity.y = JUMP_V
+			velocity.y = JUMP_V * (1.12 if charged else 1.0)
 			buffer = 0.0
 			coyote = 0.0
 			squash = -0.6
@@ -172,6 +173,13 @@ func _physics_process(delta: float) -> void:
 	was_on_floor = on_floor
 	if absf(velocity.x) > 10.0 and on_floor:
 		walk_t += delta * absf(velocity.x) / 40.0
+	# 과충전: 잔상과 번개
+	if Game.charge_t > 0.0:
+		if absf(velocity.x) > 60.0 and int(Game.now * 30.0) % 3 == 0:
+			ghosts.append([global_position, 0.14])
+		if Game.fx and randf() < 0.12:
+			Game.fx.zap(global_position + Vector2(randf_range(-6.0, 6.0), randf_range(-10.0, 6.0)),
+				global_position + Vector2.from_angle(randf() * TAU) * randf_range(12.0, 22.0), Game.ACCENT, 0.08)
 	for g in ghosts:
 		g[1] -= delta
 	ghosts = ghosts.filter(func(g): return g[1] > 0.0)
@@ -208,6 +216,9 @@ func _start_dash(ix: float) -> void:
 func _end_dash() -> void:
 	velocity.x = dash_dir.x * SPEED
 	velocity.y = 0.0
+	if Game.charge_t > 0.0:
+		dash_ready = true   # 과충전: 쿨타임 없음 (발판도 안 생긴다)
+		return
 	# 발밑에 쿨타임 막대: 공중이면 바로 밟을 수 있는 발판이 된다
 	var feet := global_position.y + SIZE.y * 0.5
 	var y := feet - 3.0 if is_on_floor() else feet + 3.0

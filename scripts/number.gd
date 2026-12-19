@@ -53,12 +53,16 @@ func _apply_state() -> void:
 		color_main = Game.RED
 		if not is_in_group("pending"):
 			add_to_group("pending")
+		if is_in_group("mine"):
+			remove_from_group("mine")
 	else:
 		gravity_scale = 0.6
 		linear_damp = 0.05
 		color_main = Game.ACCENT
 		if is_in_group("pending"):
 			remove_from_group("pending")
+		if not is_in_group("mine"):
+			add_to_group("mine")
 		if life < 0.0:
 			life = 9.0
 	hold_speed = 1100.0 if text.length() <= 1 else (650.0 if big else 950.0)
