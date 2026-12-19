@@ -877,213 +877,246 @@ func _marquee(hc: Vector2, dead: bool) -> void:
 				draw_rect(Rect2(r.position + Vector2(x, y), Vector2.ONE), dash)
 
 
-# --- 커서·브래킷 몸 (후보) ---
-## 평소엔 얇은 커서(흰 선 화살표)가 가는 다리 둘로 바닥을 딛고 선다.
-## 검을 쥐면 커서가 꺾인 브래킷 [ 로 바뀌고, 위아래 팔이 × 코등이 쪽으로 당겨붙어 코등이를 선택 박스처럼 문다.
-## 맞으면 껍데기가 한순간 반전·글리치로 깨졌다가 바로 원래 커서로 돌아온다.
+# --- 커서 가면 + 몸 (후보) ---
+## 몸은 따로 있고(어두운 남색, 밝은 테두리), 커서는 그 위에 얹힌 가면이다.
+## 화살표 커서가 머리(끝이 보는 쪽 위), 그 아래 얇은 토르소·어깨선·허리 꺾임·무릎/팔꿈치 마디.
+## 검을 쥐면 흰 장갑 두 손이 손잡이를 잡고, 선택 박스 모서리가 × 코등이에 걸친다.
+## 자세는 관절 좌표(오른쪽을 볼 때 기준)로 정해 두고, 왼쪽을 보면 좌우만 뒤집는다.
 
 const C_LINE := Color(0.96, 0.97, 1.0)
 const C_FILL := Color(0.09, 0.09, 0.17)
 const C_EDGE := Color(0.03, 0.03, 0.06)
 const C_CYAN := Color(0.35, 0.95, 1.0)
 const C_PINK := Color(0.98, 0.5, 0.74)
-const HIT_GLITCH := 0.07      # 맞은 직후 껍데기가 깨져 있는 시간
-## 왼쪽을 가리키는 꼴 (세로 변이 왼쪽). X = 흰 선, W = 속
-const CUR := [
-	"X...........",
-	"XX..........",
-	"XWX.........",
-	"XWWX........",
-	"XWWWX.......",
-	"XWWWWX......",
-	"XWWWWWX.....",
-	"XWWWWWWX....",
-	"XWWWWWWWX...",
-	"XWWWWWWWWX..",
-	"XWWWWWWWWWX.",
-	"XWWWWWXXXXXX",
-	"XWWXWWX.....",
-	"XWX.XWWX....",
-	"XX..XWWX....",
-	"X....XWWX...",
-	".....XWWX...",
-	"......XX....",
+const K_BODY := Color(0.46, 0.48, 0.68)
+const K_BACK := Color(0.3, 0.31, 0.47)
+const K_RIM := Color(0.66, 0.68, 0.92)
+const HIT_GLITCH := 0.07      # 가면 껍데기가 깨져 있는 시간
+const HIT_KNOCK := 0.14       # 목·상체가 뒤로 젖혀진 시간
+## 커서 가면. 0열이 보는 쪽(화살 끝), X = 흰 선, W = 속. 아래 꼬리가 목에 꽂힌다
+const MASK := [
+	"X......",
+	"XX.....",
+	"XWX....",
+	"XWWX...",
+	"XWWWX..",
+	"XWWWWX.",
+	"XWXWXXX",
+	"XX.XWX.",
 ]
 
-static var _cur_cells := {}
+## 자세: head = 가면 아랫변 가운데, tilt = 가면 기울기(+ 앞으로), neck, sh = [뒤 어깨, 앞 어깨],
+## torso = 몸통 다각형, pelvis, hip/knee/ankle = [뒤, 앞], heel/toe = [뒤, 앞], arm = [[어깨, 팔꿈치, 손] 뒤, 앞]
+const POSES := {
+	"idle": {
+		"head": Vector2(0, -6), "tilt": 0.0, "neck": Vector2(0, -4),
+		"torso": [Vector2(-3, -4), Vector2(3, -4), Vector2(3, -2), Vector2(2, 1), Vector2(-2, 1), Vector2(-3, -2)],
+		"pelvis": [Vector2(-2, 1), Vector2(3, 1), Vector2(3, 4), Vector2(-2, 4)],
+		"hip": [Vector2(-1, 3), Vector2(2, 3)], "knee": [Vector2(-2, 7), Vector2(3, 7)], "ankle": [Vector2(-3, 11), Vector2(3, 11)],
+		"heel": [Vector2(-4, 11), Vector2(2, 11)], "toe": [Vector2(-1, 11), Vector2(5, 11)],
+		"arm": [[Vector2(-3, -3), Vector2(-5, 0), Vector2(-5, 3)], [Vector2(3, -3), Vector2(5, 0), Vector2(5, 3)]],
+	},
+	# 검 들고 쉼: 상체가 한 칸 뒤로(무게중심), 두 손이 몸 앞 손잡이로
+	"hold": {
+		"head": Vector2(-1, -6), "tilt": -0.5, "neck": Vector2(-1, -4),
+		"torso": [Vector2(-4, -4), Vector2(2, -4), Vector2(2, -1), Vector2(1, 2), Vector2(-2, 2), Vector2(-4, -1)],
+		"pelvis": [Vector2(-2, 2), Vector2(2, 2), Vector2(2, 4), Vector2(-2, 4)],
+		"hip": [Vector2(-1, 4), Vector2(1, 4)], "knee": [Vector2(-2, 8), Vector2(3, 7)], "ankle": [Vector2(-3, 11), Vector2(3, 11)],
+		"heel": [Vector2(-4, 11), Vector2(2, 11)], "toe": [Vector2(-1, 11), Vector2(5, 11)],
+		"arm": [[Vector2(-4, -3), Vector2(2, 0), Vector2(6, 2)], [Vector2(2, -3), Vector2(5, -1), Vector2(7, 2)]],
+	},
+	# 휘두름: 뒤꿈치로 버티고(뒷다리 쭉), 골반이 앞으로 돌고, 상체가 칼 쪽으로 숙여진다
+	"swing": {
+		"head": Vector2(4, -5), "tilt": 1.5, "neck": Vector2(3, -3),
+		"torso": [Vector2(0, -3), Vector2(5, -2), Vector2(4, 1), Vector2(2, 3), Vector2(-1, 2), Vector2(-1, 0)],
+		"pelvis": [Vector2(-2, 2), Vector2(2, 3), Vector2(2, 5), Vector2(-2, 4)],
+		"hip": [Vector2(-1, 4), Vector2(1, 5)], "knee": [Vector2(-4, 8), Vector2(4, 7)], "ankle": [Vector2(-6, 11), Vector2(4, 11)],
+		"heel": [Vector2(-7, 11), Vector2(3, 11)], "toe": [Vector2(-4, 11), Vector2(7, 11)],
+		"arm": [[Vector2(0, -2), Vector2(3, 1), Vector2(6, 2)], [Vector2(5, -2), Vector2(6, 0), Vector2(7, 2)]],
+	},
+	# 맞음: 목·상체가 뒤로 젖혀지고(1~2칸), 앞발 끝이 들리고, 팔이 뒤로 휘둘린다
+	"hit": {
+		"head": Vector2(-2, -6), "tilt": -2.0, "neck": Vector2(-1, -4),
+		"torso": [Vector2(-4, -4), Vector2(2, -5), Vector2(2, -1), Vector2(1, 2), Vector2(-2, 2), Vector2(-4, -1)],
+		"pelvis": [Vector2(-2, 2), Vector2(2, 2), Vector2(2, 4), Vector2(-2, 4)],
+		"hip": [Vector2(-1, 4), Vector2(1, 4)], "knee": [Vector2(-2, 8), Vector2(3, 8)], "ankle": [Vector2(-3, 11), Vector2(3, 11)],
+		"heel": [Vector2(-4, 11), Vector2(2, 11)], "toe": [Vector2(-1, 11), Vector2(5, 10)],
+		"arm": [[Vector2(-4, -3), Vector2(-6, -1), Vector2(-8, 1)], [Vector2(2, -4), Vector2(4, -6), Vector2(6, -6)]],
+	},
+}
 
 
-## 칸 목록: line / fill / edge(그림 둘레 한 칸, 어두운 테두리)
-static func _cursor_cells() -> Dictionary:
-	if not _cur_cells.is_empty():
-		return _cur_cells
-	var line: Array[Vector2i] = []
-	var fill: Array[Vector2i] = []
-	var filled := {}
-	for y in CUR.size():
-		var row: String = CUR[y]
-		for x in row.length():
-			if row[x] == "X":
-				line.append(Vector2i(x, y))
-				filled[Vector2i(x, y)] = true
-			elif row[x] == "W":
-				fill.append(Vector2i(x, y))
-				filled[Vector2i(x, y)] = true
-	var edge: Array[Vector2i] = []
-	for y in range(-1, CUR.size() + 1):
-		for x in range(-1, 13):
-			var c := Vector2i(x, y)
-			if filled.has(c):
-				continue
-			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				if filled.has(c + d):
-					edge.append(c)
-					break
-	_cur_cells = {"line": line, "fill": fill, "edge": edge}
-	return _cur_cells
+func _pose_name() -> String:
+	if invuln > INVULN - HIT_KNOCK:
+		return "hit"
+	if swing_t >= 0.0 and swing_t < SWING_TIME + 0.05:
+		return "swing"
+	if blade_t > 0.0:
+		return "hold"
+	return "idle"
 
 
-## 그림 칸 -> 몸 좌표. 오른쪽을 보면 좌우를 뒤집어 화살 끝이 보는 쪽 위로 간다
-func _cur_px(c: Vector2i, top: float, shift := 0.0) -> Vector2:
-	var x := float(c.x) - 6.0 if facing < 0.0 else 5.0 - float(c.x)
-	return Vector2(x + shift, top + c.y)
+func _fx(p: Vector2) -> Vector2:
+	return Vector2(p.x * facing, p.y)
+
+
+func _fxs(ps: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in ps:
+		out.append(_fx(p))
+	return out
 
 
 func _draw_cursor_guy() -> void:
 	var dead := Game.state == Game.State.DYING
+	var pose: Dictionary = POSES[_pose_name()]
 	for g in ghosts:
 		var gp: Vector2 = g[0] - global_position
 		var a: float = g[1] / 0.18 * 0.5
-		for c in _cursor_cells()["line"]:
-			draw_rect(Rect2(_cur_px(c, -9.0) + gp, Vector2.ONE), Color(Game.BLUE, a))
-	var glitch := invuln > Player.INVULN - HIT_GLITCH
-	if invuln > 0.0 and not glitch and int(invuln * 20.0) % 2 == 0:
+		var gpoly := _fxs(pose["torso"])
+		for i in gpoly.size():
+			gpoly[i] += gp
+		draw_colored_polygon(gpoly, Color(Game.BLUE, a))
+	var knock := invuln > INVULN - HIT_KNOCK
+	if invuln > 0.0 and not knock and int(invuln * 20.0) % 2 == 0:
 		_draw_blade()
 		return
-	if blade_t > 0.0 and not glitch:
-		_draw_bracket_form(dead)
-	else:
-		_draw_cursor_form(dead, glitch)
+	var breath := 1.0 if _pose_name() == "idle" and fmod(anim_t, 1.4) > 0.9 else 0.0
+	_draw_body(pose, dead, breath)
+	_draw_mask(pose, dead, breath, invuln > INVULN - HIT_GLITCH)
 	_draw_blade()
 
 
-## 다리 둘 + 발. 발은 늘 바닥(y 11)에 붙어 있다
-func _cursor_legs(top: float, col: Color, step: int) -> void:
-	var f := facing
-	# 세로 변 밑(그림 0열, 15행)과 꼬리 끝(6~7열, 17행)에서 내려온다
-	var l0 := _cur_px(Vector2i(0, 15), top)
-	var l1 := (_cur_px(Vector2i(6, 17), top) + _cur_px(Vector2i(7, 17), top)) * 0.5
-	var legs := [[l0.x, l0.y + 1.0], [roundf(l1.x), l1.y + 1.0]]
+## 몸: 뒤쪽 팔다리(어둡게) -> 목 -> 골반 -> 몸통 -> 앞다리 -> 앞팔 순서. 토막마다 어두운 테두리를 먼저 그려서
+## 앞 토막이 뒤 토막을 덮는 자리에 선이 생긴다 (무릎·팔꿈치 마디, 팔과 몸통 사이)
+func _draw_body(pose: Dictionary, dead: bool, breath: float) -> void:
+	var body := K_BODY if not dead else Color(0.36, 0.35, 0.4)
+	var back := K_BACK if not dead else Color(0.24, 0.23, 0.28)
+	var up := Vector2(0, breath)
+	var torso := _fxs(pose["torso"])
+	for i in torso.size():
+		torso[i] += up
+	var pelvis := _fxs(pose["pelvis"])
+	var hold := blade_t > 0.0
+	var arms := []
 	for i in 2:
-		var x: float = legs[i][0]
-		var y0: float = legs[i][1]
-		var lift := 1.0 if step == i else 0.0
-		draw_rect(Rect2(x - 1.0, y0, 3, 11.0 - y0 + 2.0 - lift), C_EDGE)
-		draw_rect(Rect2(x, y0, 1, 11.0 - y0 + 1.0 - lift), col)
-		var fx := x if f > 0.0 else x - 2.0
-		draw_rect(Rect2(fx - 1.0, 10.0 - lift, 5, 3), C_EDGE)
-		draw_rect(Rect2(fx, 11.0 - lift, 3, 1), col)
+		var a: Array = pose["arm"][i]
+		var fixed := up if not hold else Vector2.ZERO
+		arms.append([_fx(a[0]) + up, _fx(a[1]) + fixed, _fx(a[2]) + fixed])
+	var neck := [_fx(pose["neck"]) + up, _fx(pose["head"]) + up]
+	# 뒤쪽
+	_limb(arms[0], back)
+	_leg(pose, 0, back)
+	# 목·골반·몸통
+	_seg(neck[0], neck[1], body, 2.0)
+	_shape(pelvis, back.lerp(body, 0.55))
+	_shape(torso, body)
+	draw_line(torso[0] + Vector2(0, 0.5), torso[1] + Vector2(0, 0.5), body.lightened(0.35), 1.0)   # 어깨선
+	# 앞쪽
+	_leg(pose, 1, body)
+	_limb(arms[1], body)
+	if not hold:
+		for i in 2:
+			_glove(arms[i][2], dead)
+	_hands = [arms[0][2], arms[1][2]]
 
 
-func _draw_cursor_form(dead: bool, glitch: bool) -> void:
+func _seg(a: Vector2, b: Vector2, col: Color, w := 2.0) -> void:
+	draw_line(a, b, C_EDGE, w + 2.0)
+	draw_rect(Rect2(a - Vector2(w + 2.0, w + 2.0) * 0.5, Vector2(w + 2.0, w + 2.0)), C_EDGE)
+	draw_rect(Rect2(b - Vector2(w + 2.0, w + 2.0) * 0.5, Vector2(w + 2.0, w + 2.0)), C_EDGE)
+	draw_line(a, b, col, w)
+	draw_rect(Rect2(a - Vector2(w, w) * 0.5, Vector2(w, w)), col)
+	draw_rect(Rect2(b - Vector2(w, w) * 0.5, Vector2(w, w)), col)
+
+
+func _shape(poly: PackedVector2Array, col: Color) -> void:
+	for q in Geometry2D.offset_polygon(poly, 1.0):
+		draw_colored_polygon(q, C_EDGE)
+	draw_colored_polygon(poly, col)
+
+
+## 팔: 위팔 -> 아래팔 (아래팔 테두리가 팔꿈치에 마디 선을 낸다)
+func _limb(j: Array, col: Color) -> void:
+	for k in j.size() - 1:
+		_seg(j[k], j[k + 1], col)
+
+
+## 다리: 넓적다리 -> 정강이 -> 발 (뒤꿈치에 밝은 점: 버티는 발)
+func _leg(pose: Dictionary, i: int, col: Color) -> void:
+	_seg(_fx(pose["hip"][i]), _fx(pose["knee"][i]), col)
+	_seg(_fx(pose["knee"][i]), _fx(pose["ankle"][i]), col)
+	var h := _fx(pose["heel"][i])
+	var t := _fx(pose["toe"][i])
+	draw_line(h, t, C_EDGE, 3.0)
+	draw_rect(Rect2(minf(h.x, t.x) - 1.0, minf(h.y, t.y) - 1.0, absf(t.x - h.x) + 2.0, absf(t.y - h.y) + 2.0), C_EDGE)
+	draw_line(h, t, col, 1.0)
+	draw_rect(Rect2(h - Vector2(0, 0.5), Vector2.ONE), col.lightened(0.45))
+
+
+var _hands: Array = []
+
+
+func _glove(p: Vector2, dead: bool) -> void:
+	var r := Rect2(p.round() - Vector2(1, 1), Vector2(2, 2))
+	draw_rect(r.grow(1.0), C_EDGE)
+	draw_rect(r, C_LINE if not dead else Color(0.6, 0.58, 0.64))
+
+
+## 커서 가면: 목 위에 얹힌다. tilt만큼 위쪽 줄이 앞(+)·뒤(-)로 밀린다. 깨지면 반전·줄 어긋남·청록/분홍 번짐
+func _draw_mask(pose: Dictionary, dead: bool, breath: float, broken: bool) -> void:
+	var a := (_fx(pose["head"]) + Vector2(0, breath)).round()
+	var tilt: float = pose["tilt"]
 	var line := C_LINE if not dead else Color(0.5, 0.48, 0.56)
-	var fill := C_FILL
-	var moving := is_on_floor() and absf(velocity.x) > 10.0
-	var breath := 1.0 if not moving and fmod(anim_t, 1.4) > 0.9 else 0.0
-	var step := int(walk_t * 2.0) % 2 if moving else -1
-	var top := -10.0 + breath
-	if not is_on_floor():
-		top -= 1.0
-	var cells := _cursor_cells()
-	if glitch:
-		# 껍데기가 깨짐: 색 반전 + 세 줄로 어긋남 + 청록·분홍 번짐
-		var band := func(y: int) -> float:
-			return 2.0 if y < 6 else (-3.0 if y < 12 else 1.0)
-		for c in cells["line"] + cells["fill"]:
-			draw_rect(Rect2(_cur_px(c, top, band.call(c.y) - 2.0), Vector2.ONE), Color(C_CYAN, 0.8))
-			draw_rect(Rect2(_cur_px(c, top, band.call(c.y) + 2.0), Vector2.ONE), Color(C_PINK, 0.8))
-		for c in cells["fill"]:
-			draw_rect(Rect2(_cur_px(c, top, band.call(c.y)), Vector2.ONE), C_LINE)
-		for c in cells["line"]:
-			draw_rect(Rect2(_cur_px(c, top, band.call(c.y)), Vector2.ONE), C_EDGE)
-		# 튀어나간 껍데기 조각
-		for k in 4:
-			var c: Vector2i = cells["line"][(k * 7 + 3) % cells["line"].size()]
-			draw_rect(Rect2(_cur_px(c, top, (k - 1.5) * 4.0) + Vector2(0, -3.0 - k), Vector2(2, 1)), C_LINE)
-		_cursor_legs(top, C_LINE, -1)
-		return
-	for c in cells["edge"]:
-		draw_rect(Rect2(_cur_px(c, top), Vector2.ONE), C_EDGE)
-	for c in cells["fill"]:
-		draw_rect(Rect2(_cur_px(c, top), Vector2.ONE), fill)
-	for c in cells["line"]:
-		draw_rect(Rect2(_cur_px(c, top), Vector2.ONE), line)
-	_cursor_legs(top, line, step)
-
-
-## 검 쥔 몸: 꺾인 브래킷 [ . 등뼈(세로 두 줄)와 다리는 몸 자리에 남고,
-## 위·아래 팔이 코등이 높이로 뻗어 코등이를 선택 박스처럼 감싼다 (_draw_clamp)
-func _draw_bracket_form(dead: bool) -> void:
-	var line := C_LINE if not dead else Color(0.5, 0.48, 0.56)
-	var f := facing
-	var swinging := swing_t >= 0.0 and swing_t < SWING_TIME + TRAIL_FADE
-	var sx := -f * 2.0 + (f * 1.0 if swinging else 0.0)   # 휘두르면 칼 쪽으로 한 칸
-	var top := -9.0
-	var bot := 6.0
-	_clamp_from = [sx, top, bot]
-	var rects := [
-		Rect2(sx - 1.0 if f > 0.0 else sx, top, 2, bot - top),                    # 등뼈 (두 줄)
-		Rect2(sx - (0.0 if f > 0.0 else 2.0), top - 3.0, 1, 3),                  # 화살 촉: 커서였던 흔적
-		Rect2(sx + (f * 1.0 if f > 0.0 else -1.0) - (0.0 if f > 0.0 else 1.0), top - 2.0, 1, 2),
-		Rect2(sx + (f * 2.0 if f > 0.0 else -2.0) - (0.0 if f > 0.0 else 1.0), top - 1.0, 1, 1),
-	]
-	var legs := [[Vector2(sx, bot), Vector2(sx - f * 3.0, 11.0)], [Vector2(sx, bot), Vector2(sx + f * 3.0, 11.0)]]
-	for r in rects:
-		draw_rect(r.grow(1.0), C_EDGE)
-	for lg in legs:
-		draw_line(lg[0], lg[1], C_EDGE, 3.0)
-	for r in rects:
-		draw_rect(r, line)
-	for lg in legs:
-		draw_line(lg[0], lg[1], line, 1.0)
-		var e: Vector2 = lg[1]
-		draw_rect(Rect2(e.x - 1.0 - (1.0 if f < 0.0 else 0.0), 10.0, 5, 3), C_EDGE)
-		draw_rect(Rect2(e.x - (1.0 if f < 0.0 else 0.0), 11.0, 3, 1), line)
+	var cells := []
+	for r in MASK.size():
+		var row: String = MASK[r]
+		var sh := roundf(tilt * float(MASK.size() - 1 - r) / float(MASK.size() - 1))
+		if broken:
+			sh += [2.0, 2.0, 2.0, -2.0, -2.0, -2.0, 1.0, 1.0][r]
+		for c in row.length():
+			if row[c] == ".":
+				continue
+			var x := a.x + facing * (3.0 - c + sh) - (1.0 if facing < 0.0 else 0.0)
+			cells.append([Vector2(x, a.y - MASK.size() + r), row[c]])
+	if broken:
+		for cl in cells:
+			draw_rect(Rect2(cl[0] + Vector2(-2, 0), Vector2.ONE), Color(C_CYAN, 0.85))
+			draw_rect(Rect2(cl[0] + Vector2(2, 0), Vector2.ONE), Color(C_PINK, 0.85))
+	for cl in cells:
+		draw_rect(Rect2(cl[0], Vector2.ONE).grow(1.0), C_EDGE)
+	for cl in cells:
+		var on_line: bool = cl[1] == "X"
+		var col := (line if on_line else C_FILL) if not broken else (C_EDGE if on_line else C_LINE)
+		draw_rect(Rect2(cl[0], Vector2.ONE), col)
+	if not broken and not dead:
+		# 눈: 화살 끝 쪽 속에 청록 한 칸
+		var e := a + Vector2(facing * (2.0 + roundf(tilt * 0.5)) - (1.0 if facing < 0.0 else 0.0), -4)
+		draw_rect(Rect2(e, Vector2.ONE), C_CYAN)
+	if broken:
+		for k in 3:
+			draw_rect(Rect2(a + Vector2((k - 1) * 4.0 - facing * 3.0, -10.0 - k), Vector2(2, 1)), C_LINE)
 
 
 var _clamp_from: Array = []
 
 
-## 브래킷 팔이 코등이를 무는 그림. 휘두르면 바짝 당겨붙고(청록) 쉴 땐 느슨하다
+## 검을 쥔 두 손(흰 장갑)과 × 코등이에 걸친 선택 박스 모서리. 휘두르면 바짝 조이고 청록
 func _draw_clamp(hand: Vector2, ang: float, _flip: float, dead: bool) -> void:
-	if _clamp_from.size() != 3:
-		return
+	if _hands.size() == 2:
+		_glove(_hands[0], dead)
+		_glove(_hands[1], dead)
 	var line := C_LINE if not dead else Color(0.5, 0.48, 0.56)
 	var g := (hand + Vector2(10.0 - BladeArt.GRIP.x, 0).rotated(ang)).round()
 	var swinging := swing_t >= 0.0 and swing_t < SWING_TIME + TRAIL_FADE
-	var r := 6.0 if swinging else 8.0
-	var arm := 3.0
-	var f := facing
-	var sx: float = _clamp_from[0]
-	var top: float = _clamp_from[1]
-	var bot: float = _clamp_from[2]
-	var back := g.x - f * r
-	var y0 := clampf(g.y - r, top, bot)
-	var y1 := clampf(g.y + r, top, bot)
+	var r := 6.0 if swinging else 7.0
+	var arm := 2.0
 	var segs := []
-	# 팔: 등뼈에서 코등이 뒤쪽 모서리까지 꺾여 들어간다
-	segs.append([Vector2(sx, y0), Vector2(back, g.y - r)])
-	segs.append([Vector2(sx, y1), Vector2(back, g.y + r)])
-	# 뒤쪽 [ 와 앞쪽 ] 모서리
-	segs.append([Vector2(back, g.y - r), Vector2(back, g.y - r + arm)])
-	segs.append([Vector2(back, g.y - r), Vector2(back + f * arm, g.y - r)])
-	segs.append([Vector2(back, g.y + r), Vector2(back, g.y + r - arm)])
-	segs.append([Vector2(back, g.y + r), Vector2(back + f * arm, g.y + r)])
-	var fr := g.x + f * r
-	segs.append([Vector2(fr, g.y - r), Vector2(fr, g.y - r + arm)])
-	segs.append([Vector2(fr, g.y - r), Vector2(fr - f * arm, g.y - r)])
-	segs.append([Vector2(fr, g.y + r), Vector2(fr, g.y + r - arm)])
-	segs.append([Vector2(fr, g.y + r), Vector2(fr - f * arm, g.y + r)])
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var c := g + Vector2(sx * r, sy * r)
+			segs.append([c, c + Vector2(-sx * arm, 0)])
+			segs.append([c, c + Vector2(0, -sy * arm)])
 	for sg in segs:
 		draw_line(sg[0], sg[1], C_EDGE, 3.0)
 	var col := line if not swinging else C_CYAN
