@@ -111,6 +111,7 @@ func _process(delta: float) -> void:
 
 
 const TAB_BG := Color(0.2, 0.17, 0.28)
+const TABS_END := 398.0     # 여기부터는 "앱 만들기" 칸
 const TAB_OFF := Color(0.13, 0.11, 0.19)
 
 
@@ -168,11 +169,26 @@ func _draw_tabs(fy: float) -> void:
 			border = Game.ACCENT if blink else Color(Game.ACCENT, 0.4)
 			label = "체력바.exe (이동 중)"
 		x = _tab(x, fy, label, bg, txt, line, hr, border)
-	# 늘어나는 창들
-	var pc := get_tree().get_nodes_in_group("popup").size()
-	if pc > 0:
-		x = _tab(x, fy, "광고 팝업 ×%d" % pc, TAB_BG, Game.PINK, Game.PINK, 1.0, Game.PINK if popup_flash > 0.0 and blink else none)
-	if Game.main and is_instance_valid(Game.main.pause_win):
+	# 늘어나는 창들: 광고 팝업, 그 밖의 창, 작업 관리자 (강제 종료 직전엔 빨갛게)
+	var ads := 0
+	var others := 0
+	var tm = null
+	for p in get_tree().get_nodes_in_group("popup"):
+		if p.kind == "ad":
+			ads += 1
+		elif p.kind == "taskmgr":
+			tm = p
+		else:
+			others += 1
+	var pf := popup_flash > 0.0 and blink
+	if ads > 0:
+		x = _tab(x, fy, "광고 팝업 ×%d" % ads, TAB_BG, Game.PINK, Game.PINK, 1.0, Game.PINK if pf else none)
+	if others > 0 and x < TABS_END - 60.0:
+		x = _tab(x, fy, "창 ×%d" % others, TAB_BG, Game.TEXT, Game.LINE, 1.0, Game.LINE if pf else none)
+	if tm != null and x < TABS_END - 60.0:
+		var hot: bool = tm.atk_t < 0.9 and blink
+		x = _tab(x, fy, "작업 관리자", Color(0.35, 0.1, 0.12) if hot else TAB_BG, Game.TEXT, Game.RED, float(tm.hp) / PopupAd.TASKMGR_HP, Game.RED if hot else none)
+	if Game.main and is_instance_valid(Game.main.pause_win) and x < TABS_END - 60.0:
 		x = _tab(x, fy, "일시정지", TAB_BG, Game.TEXT, Game.LINE, 1.0, none)
 	if Game.state == Game.State.TITLE:
 		_tab(x, fy, Game.TITLE, TAB_BG, Game.TEXT, Game.ACCENT, 1.0, none)

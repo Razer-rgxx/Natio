@@ -6,6 +6,7 @@ const MAX_PARTS := 500
 var parts: Array = []   # [위치, 속도, 색, 남은 시간, 크기]
 var texts: Array = []   # [위치, 글자, 색, 남은 시간, 크게?]
 var cuts: Array = []    # 벤 자리 선 [위치, 각도, 남은 시간, 길이]
+var rings: Array = []   # 퍼지는 고리 [위치, 최대 반지름, 색, 지난 시간]
 var shake_amt := 0.0
 var shake_dir := Vector2.DOWN
 var shake_t := 0.0
@@ -70,6 +71,14 @@ func cut(pos: Vector2, ang: float, length := 26.0) -> void:
 
 
 const CUT_TIME := 0.12
+const RING_TIME := 0.35
+
+
+## 폭발 고리: 빠르게 퍼지며 옅어진다
+func ring(pos: Vector2, radius: float, col: Color) -> void:
+	rings.append([pos, radius, col, 0.0])
+	if rings.size() > 8:
+		rings.pop_front()
 
 
 ## 화면 흔들림. 좌우로 덜덜이 아니라 한 방향(기본은 위아래)으로 쿵 하고 빨리 잦아든다
@@ -106,6 +115,9 @@ func _process(delta: float) -> void:
 	for c in cuts:
 		c[2] -= delta
 	cuts = cuts.filter(func(c): return c[2] > 0.0)
+	for r in rings:
+		r[3] += delta
+	rings = rings.filter(func(r): return r[3] < RING_TIME)
 	shake_t += delta
 	shake_amt = maxf(0.0, shake_amt * exp(-delta * 9.0) - delta * 3.0)
 	Game.floor_bump = maxf(0.0, Game.floor_bump - delta * 18.0)
@@ -121,6 +133,12 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	for r in rings:
+		var k: float = r[3] / RING_TIME
+		var rad: float = r[1] * (0.35 + 0.65 * sqrt(k))
+		var col: Color = r[2]
+		draw_arc(r[0], rad, 0.0, TAU, 48, Color(col, 1.0 - k), 3.0 if k < 0.5 else 2.0)
+		draw_arc(r[0], rad * 0.8, 0.0, TAU, 40, Color(Game.TEXT, (1.0 - k) * 0.5), 1.0)
 	for c in cuts:
 		var k: float = c[2] / CUT_TIME
 		var d: Vector2 = Vector2.from_angle(c[1]) * float(c[3]) * (0.6 + 0.4 * k) * 0.5

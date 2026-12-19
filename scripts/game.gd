@@ -99,6 +99,8 @@ var hints_done := {}            # 이미 해 본 동작 (그 안내 그림은 �
 var hint_count := {}            # 이번에 켠 뒤로 안내가 뜬 횟수
 var skip_hints := false         # 자동 테스트용
 var new_best := false
+var dex := {}                 # 찾은 앱 id → true (판을 넘어 저장된다)
+var found_now: Array = []     # 이번 판에 처음 찾은 앱
 var floor_y := FLOOR_Y          # 지금 바닥(작업 표시줄 윗면) 높이. 업데이트 중엔 올라온다
 var floor_bump := 0.0           # 무거운 게 떨어져 작업 표시줄이 눌린 정도 (그림만)
 
@@ -118,6 +120,7 @@ var hand: Node
 var fx: Node
 var volume_slider: Node
 var enrage_timer: Node
+var builder: Node
 
 var _hitstop_left := 0.0      # 남은 히트스톱 (느려지기 전 시간 기준)
 
@@ -144,10 +147,11 @@ func reset() -> void:
 	dying_time = 0.0
 	won = false
 	new_best = false
+	found_now = []
 	stats = {
 		"dealt": 0, "caught": 0, "hits": 0, "blocks": 0, "ripped": 0, "reattached": 0,
 		"closes": 0, "tears": 0, "taken": 0, "kicks": 0, "crushed": 0, "trashed": 0, "gifts": 0,
-		"blades": 0, "slashes": 0, "deflects": 0,
+		"blades": 0, "slashes": 0, "deflects": 0, "slotted": 0, "builds": 0, "fails": 0,
 	}
 
 
@@ -355,13 +359,26 @@ func _load_best() -> void:
 		best_time = float(cf.get_value("best", "time", 0.0))
 		for k in cf.get_value("hints", "done", []):
 			hints_done[str(k)] = true
+		for k in cf.get_value("dex", "found", []):
+			dex[str(k)] = true
 
 
 func _save_best() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("best", "time", best_time)
 	cf.set_value("hints", "done", hints_done.keys())
+	cf.set_value("dex", "found", dex.keys())
 	cf.save(SAVE_PATH)
+
+
+## 앱을 처음 만들었으면 도감에 올리고 true
+func discover(id: String) -> bool:
+	if dex.has(id):
+		return false
+	dex[id] = true
+	found_now.append(id)
+	_save_best()
+	return true
 
 
 # --- 처음 한 번 뜨는 조작 그림 ---

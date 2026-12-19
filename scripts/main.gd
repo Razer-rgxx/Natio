@@ -59,6 +59,7 @@ func build_world(title: bool) -> void:
 	arena = ArenaScript.new()
 	world.add_child(arena)
 	Game.boss = null
+	Game.builder = null
 	Game.boss_bar = null
 	Game.hp_bar = null
 	Game.volume_slider = null
@@ -76,6 +77,8 @@ func build_world(title: bool) -> void:
 		world.add_child(Game.hp_bar)
 		Game.volume_slider = VolumeSlider.new()
 		world.add_child(Game.volume_slider)
+		Game.builder = Builder.new()
+		world.add_child(Game.builder)
 	Game.fx = FxScript.new()
 	world.add_child(Game.fx)
 	Game.hand = HandScript.new()
@@ -92,6 +95,8 @@ func build_world(title: bool) -> void:
 			p.rotation = randf_range(-0.05, 0.05)
 			spawn(p)
 			p.open_k = 1.0
+		# 오른쪽 위에는 설치 창이 하나 떠 있다 (다 차면 광고를 하나 더 깐다)
+		spawn_popup(Vector2(500, 186), Vector2.ZERO, "install", true)
 
 
 ## 제목 글자 하나하나가 물체다. 건드리기 전까지는 그 자리에 떠 있다.
@@ -155,14 +160,17 @@ func spawn_enrage_timer() -> void:
 	Sfx.play("popup", -4.0, 0.8)
 
 
-func spawn_popup(at := Vector2.INF, vel := Vector2.ZERO) -> void:
-	if get_tree().get_nodes_in_group("popup").size() >= PopupAd.MAX_POPUPS:
-		return
+## 창 하나 띄우기. kind = 창 종류 (popup_ad.gd KINDS). force면 개수 제한을 안 본다
+func spawn_popup(at := Vector2.INF, vel := Vector2.ZERO, kind := "ad", force := false) -> PopupAd:
+	if not force and get_tree().get_nodes_in_group("popup").size() >= PopupAd.MAX_POPUPS:
+		return null
 	var p := PopupAd.new()
+	p.kind = kind
 	p.position = at if at != Vector2.INF else Vector2(randf_range(60.0, Game.W - 60.0), randf_range(70.0, 230.0))
 	spawn(p)
 	p.linear_velocity = vel
 	Sfx.play("popup", -2.0, randf_range(0.9, 1.2))
+	return p
 
 
 ## 화면 가장자리에 반쯤 잘려 끼어 있는 창
@@ -170,17 +178,28 @@ func spawn_clipped(side: float, y: float) -> void:
 	spawn(ClippedWindow.make(side, y))
 
 
+## 이번 알람에 뜰 창 두 개: 30초 볼륨 믹서·새 폴더, 1분 작업 관리자·경고, 그 뒤로는 아무거나 (네 번째마다 작업 관리자)
+func alarm_kinds(n: int) -> Array:
+	match n:
+		1: return ["mixer", "explorer"]
+		2: return ["taskmgr", "error"]
+	var out := [PopupAd.COMMON.pick_random(), PopupAd.COMMON.pick_random()]
+	if n % 4 == 0 and get_tree().get_nodes_in_group("popup").filter(func(p): return p.kind == "taskmgr").is_empty():
+		out[0] = "taskmgr"
+	return out
+
+
 ## 시계의 역습: 30초마다 알람이 울리고, 작업 표시줄이 "업데이트"로 부풀어 바닥을 밀어 올리고,
-## 시계에서 팝업이 튀어나온다 (1분마다는 둘)
+## 시계에서 창이 두 개 튀어나온다 (부수면 새 부품)
 func _clock_alarm(n: int) -> void:
 	alarm_flash = 1.6
 	Sfx.play("alarm", -4.0, 1.3)
 	Game.say("%s 알림: 업데이트하고 광고 보기" % Game.clock_text(Game.play_time))
 	if is_instance_valid(arena):
 		arena.start_update()
-	var count := 2 if n % 2 == 0 else 1
-	for i in count:
-		spawn_popup(Vector2(Game.W - 70.0 - i * 40.0, Game.floor_y - 40.0), Vector2(randf_range(-120.0, -40.0), randf_range(-260.0, -200.0)))
+	var kinds := alarm_kinds(n)
+	for i in kinds.size():
+		spawn_popup(Vector2(Game.W - 70.0 - i * 40.0, Game.floor_y - 40.0), Vector2(randf_range(-120.0, -40.0), randf_range(-260.0, -200.0)), kinds[i])
 
 
 func spawn_big(x: float) -> void:

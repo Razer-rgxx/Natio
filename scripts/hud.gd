@@ -24,6 +24,7 @@ var result_panel: Control
 var result_title: Label
 var result_record: Label
 var result_grid: GridContainer
+var result_dex: Label
 var t := 0.0
 
 
@@ -120,6 +121,8 @@ func _build_result() -> void:
 	result_grid.add_theme_constant_override("v_separation", 2)
 	result_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(result_grid)
+	result_dex = Px.label("", 10, Game.ACCENT, Game.font_small)
+	v.add_child(result_dex)
 	var row := Px.hbox(v, 8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var again := Px.button("다시 하기")
@@ -164,11 +167,21 @@ func _fill_result() -> void:
 		["뜯은 글자", "%d개" % s.ripped],
 		["다시 붙인 체력", str(s.reattached)],
 		["X 눌러서 닫음", "%d번" % s.closes],
+		["부순 창", "%d개" % s.crushed],
+		["만든 앱", "%d개" % s.builds],
 		["OVER 부수고 부활", "%d번" % Game.revives],
 	]
 	for r in rows:
 		result_grid.add_child(Px.label(r[0], 10, Game.DIM, Game.font_small))
 		result_grid.add_child(Px.label(r[1], 10, Game.TEXT, Game.font_small))
+	# 앱 도감: 이번에 처음 찾은 것 + 지금까지 몇 개
+	var dex := "앱 도감 %d/%d" % [Game.dex.size(), Recipes.LIST.size()]
+	if not Game.found_now.is_empty():
+		var names := PackedStringArray()
+		for id in Game.found_now:
+			names.append(Recipes.by_id(id).get("name", id))
+		dex = "새로 찾은 앱: %s\n%s" % [", ".join(names), dex]
+	result_dex.text = dex
 
 
 func _on_said(text: String) -> void:

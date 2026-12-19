@@ -58,5 +58,10 @@ func _draw() -> void:
 	var hot := BTN.has_point(to_local(get_global_mouse_position() if Game.hand == null or Game.hand.test_mouse == null else Game.hand.test_mouse))
 	Px.notched(self, BTN, 1.0, Game.ACCENT if not hot else Game.TEXT)
 	Px.text_center(self, BTN.get_center(), "시작 ▶", 12, Game.BG, Game.font_bold)
+	var info := PackedStringArray()
 	if Game.best_time > 0.0:
-		Px.text_center(self, Vector2(0, 20), "최고 기록 " + Game.time_text(Game.best_time), 10, Game.DIM, Game.font_small)
+		info.append("최고 " + Game.time_text(Game.best_time))
+	if not Game.dex.is_empty():
+		info.append("앱 도감 %d/%d" % [Game.dex.size(), Recipes.LIST.size()])
+	if not info.is_empty():
+		Px.text_center(self, Vector2(0, 20), " · ".join(info), 10, Game.DIM, Game.font_small)

@@ -362,6 +362,17 @@ func grip_blade(_from: Vector2, uses_left := 0) -> void:
 		Game.show_hint("swing", self, "lmb", Vector2(0, -34), func(): return swings > 0, func(): return blade_t > 0.0)
 
 
+## 작업 관리자가 쥐고 있는 검을 강제 종료한다 (부러져 없어짐)
+func end_blade() -> void:
+	if blade_t <= 0.0:
+		return
+	blade_t = 0.0
+	blade_uses = 0
+	Sfx.play("crack", -2.0, 0.8)
+	if Game.fx:
+		Game.fx.debris(_hand_pos() + Vector2(facing * 10.0, -10.0), Game.PINK, 8, 120.0)
+
+
 ## 커서 쪽으로 부채꼴 베기 (손이 좌클릭에서 부른다)
 func swing_at(point: Vector2) -> void:
 	if blade_t <= 0.0 or swing_cd > 0.0 or Game.state != Game.State.PLAYING or not can_control():
