@@ -81,6 +81,25 @@ BPY=…/bpy-python PY=…/opencv-python ./projection/run_all.sh 작업폴더
   - 옵션: `SKYTEX`, `ALPHATEX`, `TINT`, `TGAMMA`
   - `gold_alpha.py`가 만드는 알파는 지붕 위에 남은 하늘 조각을 지운 것이라, 확대 컷에도 그대로 써요.
 
+### 빠져나오는 20초 졸업식 영상 (`gradout`)
+
+확대 연출(`gradzoom`)을 거꾸로 뒤집은 버전이에요. 현관문 안 어둠에서 시작해 학교를 빠져나와 멀어지며, 졸업하고 학교를 떠나는 느낌으로 끝나요.
+
+| 시간 | 장면 |
+|---|---|
+| 0~1.2초 | 현관문 안 어둠에서 천천히 밝아짐 |
+| 1~3초 | 캐노피·기둥·울타리를 지나 한 번에 빠져나옴 (모션 블러, 화각 75°→37°) |
+| 3~15.6초 | 천천히 뒤로 멀어지며 화각도 넓혀 학교 전경으로 (37°→44°). 교가 절정 즈음 거의 멈춤 |
+| 15~20초 | 학교 전경이 어두워지고 그 위에 "졸업을 축하합니다 / 전주여울초등학교", 아주 조금 더 멀어짐 (46°) |
+
+```bash
+TEX8=1 ENTR=1 SPP=4 MB=0.5 ALPHATEX=$S/proj/tex_alpha_gold.png <bpy 파이썬> projection/projscene.py -- $S anim $S/proj/frames 1920 804 gradout
+CUT=gradout ./projection/make_grad.sh $S/proj/frames $S/school/media/song.mp3 out.mp4
+```
+
+- 빠져나오는 구간은 확대 연출의 돌진을 거꾸로 돌린 것이라, 빨리 지나가서 가까운 곳의 빈틈이 눈에 띄지 않아요.
+- `make_grad.sh`는 `CUT=gradout`이면 끝을 `END=dim`으로 해요. 검은 화면 대신 학교를 어둡게 깔고 문구를 얹어요 (`DIM`, `TITLE_AT`).
+
 ### 거미줄 스윙 (`swing`)
 
 스파이더맨처럼 거미줄을 타고 학교로 날아가는 1인칭 장면이에요. 캐릭터 의상, 로고, 이름은 마블 것이라 넣지 않고, 줄을 타는 움직임만 만들어요.
