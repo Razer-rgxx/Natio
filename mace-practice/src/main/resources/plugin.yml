@@ -1,0 +1,18 @@
+name: MacePractice
+version: '${project.version}'
+main: kr.natio.mace.MacePractice
+api-version: '1.21'
+description: 철퇴(메이스) 연습장
+commands:
+  mace:
+    description: 철퇴 연습장
+    usage: /철퇴 [입장|나가기|메뉴|도전|기록|순위]
+    aliases: [철퇴, 철퇴연습장, macepractice]
+    permission: macepractice.use
+permissions:
+  macepractice.use:
+    description: 연습장 사용
+    default: true
+  macepractice.bypass-commands:
+    description: 연습 중에도 다른 명령어 사용
+    default: op
